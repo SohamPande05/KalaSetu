@@ -1,64 +1,134 @@
-# 🪔 KalaSetu (कलासेतू)
+# KalaSetu
 
-**KalaSetu** (meaning "Bridge of Art" in Sanskrit) is a mobile platform designed to bridge the digital divide for rural Indian artisans. It empowers craftspeople—like bamboo weavers, potters, and textile workers—to effortlessly create a digital identity, manage their catalog, and connect directly with global buyers using a voice-first, highly accessible interface.
+> **Connecting handmade craft with the world.**
 
-![KalaSetu Banner](https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=1200&h=400&auto=format&fit=crop)
+KalaSetu is a mobile-first platform designed to connect Indian artisans and traditional makers with customers while preserving and showcasing India's handmade craft heritage.
 
-## ✨ Core Features
+## ✨ Overview
 
-*   **🗣️ Voice-First Accessibility:** Built with rural artisans in mind, featuring native Marathi audio support and voice-dictated interactions to eliminate typing barriers.
-*   **📜 Digital Craft Passport:** A beautifully designed, shareable digital identity card for artisans. Includes QR code sharing, GI Tag authentication, and embedded audio stories.
-*   **🍱 Organic Bento UI:** A warm, earth-derived design system (terracotta, bamboo, clay colors) utilizing soft bento-grid layouts instead of cold tech metaphors.
-*   **📊 Artisan Dashboard:** A simple, scannable home screen for artisans to view active orders, catalog size, new inquiries, and track monthly earnings.
-*   **🛍️ Customer Discovery:** A dedicated buyer flow allowing customers to discover authentic, handmade crafts directly from the source.
+KalaSetu aims to help artisans:
 
-## 📱 Screens Built
+- Create and manage a digital craft profile
+- Showcase handmade products
+- Reach customers beyond their local market
+- Receive and respond to buyer inquiries
+- Manage orders and earnings
+- Get useful AI-powered insights
+- Preserve the identity and story behind traditional crafts
 
-*   `artisan-login.tsx` / `customer-login.tsx` - Beautifully stacked hero card onboarding.
-*   `artisan-registration.tsx` - Voice-assisted, easy-to-use registration form.
-*   `creating-passport.tsx` - Engaging, pulsating "pottery wheel" loading state.
-*   `craft-passport.tsx` - The digital identity card featuring native OS sharing and animated voice toasts.
-*   `artisan-home.tsx` - The main dashboard with AI insights, activity feeds, and statistics.
-
-## 🚀 Tech Stack
-
-*   **Framework:** [React Native](https://reactnative.dev/) & [Expo](https://expo.dev/)
-*   **Routing:** Expo Router (File-based routing)
-*   **Animations:** `react-native-reanimated` & core `Animated` API for micro-interactions
-*   **Icons:** `@expo/vector-icons` (MaterialCommunityIcons)
-
-## 🛠️ Local Development
-
-### Prerequisites
-*   Node.js (v18+)
-*   npm or yarn
-
-### Installation
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/SohamPande05/KalaSetu.git
-   cd KalaSetu
-   ```
-
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-3. Start the development server:
-   ```bash
-   npx expo start
-   ```
-
-4. Press `w` to open in web browser, or use the **Expo Go** app on your phone to scan the QR code and view it natively!
-
-## 🎨 Design System
-
-KalaSetu strictly follows the **Stitch Design Language**:
-*   **Primary:** Terracotta (`#9F3C16`)
-*   **Secondary:** Sage Green (`#3F665C`)
-*   **Backgrounds:** Warm Sand (`#FFF8F5`)
-*   **Typography:** Playfair Display (Headings) & Plus Jakarta Sans (Body) - *Note: Fallback to system serif/sans-serif in standard dev.*
+The application focuses on **simplicity, accessibility, cultural identity, and mobile-first UX**.
 
 ---
-*Built with ❤️ for the artisans of India.*
+
+## 🎨 Design Language
+
+KalaSetu uses a warm, handcrafted visual identity inspired by Indian craft traditions.
+
+### Color Palette
+
+| Purpose | Color |
+|---|---|
+| Background | `#FFF8F5` |
+| Primary Terracotta | `#9F3C16` |
+| Dark Terracotta | `#7F2500` |
+| Text | `#251911` |
+| Secondary Text | `#57423B` |
+| Border | `#DEC0B7` |
+| Sage Green | `#3F665C` |
+| Soft Sage | `#BEE9DC` |
+
+### Visual Principles
+
+- Warm cream backgrounds
+- Terracotta primary actions
+- Sage green secondary and positive states
+- Soft organic shadows
+- Rounded, touch-friendly controls
+- Subtle Indian craft-inspired motifs
+- Serif/display typography for major headings
+- Clean sans-serif interface typography
+
+> **Modern digital platform rooted in Indian craftsmanship.**
+
+---
+
+## 📱 Current Screens
+
+### 🏠 Artisan Home
+
+The Artisan Home/Dashboard provides a quick overview of the artisan's activity.
+
+Current sections include:
+
+- Artisan greeting and profile
+- Products
+- Buyer inquiries
+- Orders
+- Earnings
+- Add New Product
+- AI Insight
+- Recent Activity
+- Bottom navigation
+
+Bottom navigation:
+
+`Home` · `Products` · `Orders` · `Messages` · `Profile`
+
+---
+
+### 🔐 Artisan Login
+
+The Artisan Login screen includes:
+
+- KalaSetu branding
+- Artisan & Seller badge
+- Craft visual
+- Google sign-in UI
+- Security message
+- Benefits of joining KalaSetu
+- Create Artisan Account
+- Language selector
+
+---
+
+### 🧑‍🎨 Artisan Registration
+
+The Artisan Registration flow collects:
+
+- Artisan photo
+- Full name
+- Mobile number
+- Craft / Art Form
+- Years of experience
+- State
+- District / City
+- Optional craft story
+
+The registration experience is designed to remain simple and accessible for artisans who may not be highly technical.
+
+---
+
+## 🧭 User Flow
+
+```text
+KalaSetu Home
+     │
+     ├── Continue as Artisan
+     │          │
+     │          ▼
+     │    Artisan Login
+     │          │
+     │          ├── Sign in with Google
+     │          │
+     │          └── Create Artisan Account
+     │                     │
+     │                     ▼
+     │              Artisan Registration
+     │                     │
+     │                     ▼
+     │              Artisan Home
+     │
+     └── Continue as Customer
+                │
+                ▼
+          Customer Experience
