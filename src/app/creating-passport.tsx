@@ -3,12 +3,7 @@ import { View, Text, StyleSheet, Animated, Easing, SafeAreaView, StatusBar, Plat
 import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
-const COLORS = {
-  background: '#FFF8F5',
-  primary: '#9F3C16',
-  primarySoft: '#FFEDE4',
-  text: '#251911',
-};
+import { Colors as COLORS } from '@/constants/colors';
 
 export default function CreatingPassportScreen() {
   const router = useRouter();
@@ -59,7 +54,7 @@ export default function CreatingPassportScreen() {
 
     // As requested: shorter animation time. Total 2 seconds.
     const timeout = setTimeout(() => {
-      router.replace('/craft-passport');
+      router.replace('/profile');
     }, 2000);
 
     return () => {

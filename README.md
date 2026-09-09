@@ -18,6 +18,14 @@ KalaSetu aims to help artisans:
 
 The application focuses on **simplicity, accessibility, cultural identity, and mobile-first UX**.
 
+## 🚀 Tech Stack
+
+*   **Framework:** [React Native](https://reactnative.dev/) & [Expo](https://expo.dev/)
+*   **Routing:** Expo Router (File-based route groups: `(artisan)`, `(auth)`)
+*   **Image Caching:** `expo-image`
+*   **Icons:** `@expo/vector-icons` (MaterialCommunityIcons)
+*   **Design System:** Custom tokenized palette & typography rooted in Indian craftsmanship
+
 ---
 
 ## 🎨 Design Language
@@ -52,59 +60,19 @@ KalaSetu uses a warm, handcrafted visual identity inspired by Indian craft tradi
 
 ---
 
-## 📱 Current Screens
+## 📱 Current Screens & Flows
 
-### 🏠 Artisan Home
+### 🏠 Artisan Portal
+- **Dashboard (`home.tsx`):** Metrics overview, AI insight banner, quick actions, recent activity feed.
+- **Product Management (`products/`):** Full catalogue, step-by-step AI voice product creation (`add.tsx`, `voice-record.tsx`, `ai-processing.tsx`, `review.tsx`, `price-recommendation.tsx`, `success.tsx`), and product detail view.
+- **Orders (`orders/`):** Order fulfillment lifecycle (`prepare.tsx`, `shipped.tsx`, `completed.tsx`, `[id].tsx`).
+- **Inquiries & Quotes (`inquiries/`):** Buyer inquiries, voice responses (`voice-reply.tsx`), and formal quote generation (`create-quote.tsx`, `quote-sent.tsx`).
+- **Artisan Profile (`profile.tsx`):** Craft passport, verification badges, story, and settings.
 
-The Artisan Home/Dashboard provides a quick overview of the artisan's activity.
-
-Current sections include:
-
-- Artisan greeting and profile
-- Products
-- Buyer inquiries
-- Orders
-- Earnings
-- Add New Product
-- AI Insight
-- Recent Activity
-- Bottom navigation
-
-Bottom navigation:
-
-`Home` · `Products` · `Orders` · `Messages` · `Profile`
-
----
-
-### 🔐 Artisan Login
-
-The Artisan Login screen includes:
-
-- KalaSetu branding
-- Artisan & Seller badge
-- Craft visual
-- Google sign-in UI
-- Security message
-- Benefits of joining KalaSetu
-- Create Artisan Account
-- Language selector
-
----
-
-### 🧑‍🎨 Artisan Registration
-
-The Artisan Registration flow collects:
-
-- Artisan photo
-- Full name
-- Mobile number
-- Craft / Art Form
-- Years of experience
-- State
-- District / City
-- Optional craft story
-
-The registration experience is designed to remain simple and accessible for artisans who may not be highly technical.
+### 🔐 Authentication Flow
+- **Artisan & Customer Login:** Stacked hero cards onboarding with Google sign-in.
+- **Artisan Registration:** Multi-step accessible registration with state/district selection and craft specialization.
+- **Passport Creation:** Animated handcrafted loading sequence.
 
 ---
 
@@ -126,9 +94,10 @@ KalaSetu Home
      │              Artisan Registration
      │                     │
      │                     ▼
-     │              Artisan Home
+     │              Artisan Portal (Home · Products · Orders · Inquiries · Profile)
      │
      └── Continue as Customer
                 │
                 ▼
           Customer Experience
+```

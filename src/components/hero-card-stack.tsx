@@ -3,18 +3,12 @@ import {
   View,
   Text,
   StyleSheet,
-  Image,
   Animated,
   PanResponder,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-
-const COLORS = {
-  primary: '#9F3C16',
-  primarySoft: '#FFEDE4',
-  white: '#FFFFFF',
-  border: '#DEC0B7',
-};
+import { Colors as COLORS } from '@/constants/colors';
 
 type HeroCard = {
   id: string;

@@ -15,21 +15,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import HeroCardStack from '../components/hero-card-stack';
 
-const COLORS = {
-  background: '#FFF8F5',
-  surface: '#FFF8F3',
-  white: '#FFFFFF',
-  primary: '#9F3C16',
-  primaryDark: '#7F2500',
-  primarySoft: '#FFEDE4',
-  sage: '#3F665C',
-  sageSoft: '#EDF5F2',
-  text: '#251911',
-  textSecondary: '#57423B',
-  border: '#DEC0B7',
-  sageBorder: '#C1EBDD',
-  overlay: 'rgba(37,25,17,0.45)',
-};
+import { Colors as COLORS } from '../constants/colors';
 
 type Language = {
   native: string;
@@ -404,7 +390,7 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
   backgroundDecor: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     overflow: 'hidden',
   },
   orangeGlow: {
