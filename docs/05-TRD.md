@@ -19,27 +19,28 @@
 | **Icons** | @expo/vector-icons | 15.x | Already in use. MaterialCommunityIcons |
 | **Styling** | StyleSheet (unified tokens) | Native | Keep existing approach but centralize into a design token system. No NativeWind — adds build complexity for marginal benefit |
 
-### 1.2 Backend
+### 1.2 Backend (Pure FastAPI)
 
 | Layer | Technology | Rationale |
 |---|---|---|
-| **Platform** | Supabase | PostgreSQL-based, relational data model fits KalaSetu's entities. Predictable pricing. No vendor lock-in. Built-in auth, storage, realtime, edge functions |
-| **Database** | PostgreSQL (via Supabase) | Complex relationships (artisans ↔ crafts ↔ categories ↔ regions). Joins, aggregations, full-text search. pgvector for future AI features |
-| **Auth** | Supabase Auth | Google OAuth + phone OTP built-in. 50K MAUs free tier |
-| **Storage** | Supabase Storage | Image storage with CDN, transformations (resize/crop), and access policies |
-| **Edge Functions** | Supabase Edge Functions (Deno) | Server-side logic: image processing triggers, AI API calls, notification dispatching |
-| **Realtime** | Supabase Realtime | Live inquiry updates, notification delivery |
-| **Search (MVP)** | PostgreSQL Full-Text Search | Start simple. Sufficient for <10K products. Upgrade to Meilisearch when needed |
-| **Search (Scale)** | Meilisearch | Auto language detection (100+ languages), typo tolerance, instant search. Migrate when PG FTS becomes a bottleneck |
+| **Framework** | Pure FastAPI (Python 3.11+) | High asynchronous throughput, native OpenAPI/Swagger docs, strict Pydantic v2 validation, zero vendor lock-in |
+| **Server** | Uvicorn (ASGI) | Production-ready asynchronous request handling with worker process pooling |
+| **Database** | PostgreSQL 16 (asyncpg) | Deeply relational craft data, ACID guarantees for escrow payments, native pgvector support |
+| **ORM & Migrations** | SQLAlchemy 2.0 Async + Alembic | Type-safe, non-blocking asynchronous database operations and version-controlled schema migrations |
+| **Realtime / Chat** | FastAPI WebSockets | Persistent bidirectional duplex communication for real-time in-app buyer–artisan chat and negotiations |
+| **Auth** | OAuth2 + JWT (python-jose, passlib) | Stateless, role-based access control (Artisan, Customer, Admin) with bcrypt password hashing |
+| **Storage** | AWS S3 / Cloudinary | CDN-backed image compression, secure audio URL signing, and digital provenance certificates |
+| **Cache & Task Queue** | Redis 7 | In-memory query caching and background task broker for audio transcription and image resizing |
 
-### 1.3 AI / ML (Post-MVP)
+### 1.3 AI / ML Stack (Sahayak AI)
 
-| Use Case | Service | Rationale |
+| Use Case | Service / Model | Rationale |
 |---|---|---|
-| Craft image classification | Google Cloud Vision API | High accuracy, pay-per-use, multilingual label detection |
-| Content generation / translation | Gemini 2.5 Flash | Cost-effective, fast, good multilingual support for Indian languages |
-| Semantic search / recommendations | Supabase pgvector + embedding model | Keep embeddings in same DB. No separate vector DB infrastructure |
-| Voice transcription | Google Cloud Speech-to-Text | Best Hindi/Marathi accuracy among cloud providers |
+| **Vernacular Speech-to-Text** | Sarvam AI (Saaras ASR) | State-of-the-art accuracy for regional Indian languages (Marathi, Hindi) with rural workshop noise tolerance |
+| **Multilingual Translation** | Sarvam AI (Mayura Translation) | Context-aware translation of craft terminologies and synchronized English subtitles for buyer playback |
+| **Multimodal Vision & Listing** | Google Gemini 2.5 Flash | High-speed, cost-effective vision + text reasoning for synthesizing complete craft listings from photos and audio |
+| **Fair Price Prediction** | XGBoost Regression Model | Interpretable tabular regression predicting fair market clearing prices using historical data, materials, and fair wages |
+| **Semantic Craft Search** | PostgreSQL pgvector | Vector cosine similarity queries inside PostgreSQL for natural language craft discovery without external vector DB costs |
 
 ### 1.4 Infrastructure
 

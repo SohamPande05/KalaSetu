@@ -2,121 +2,153 @@
 
 ## 1. High-Level Architecture Overview
 
-KalaSetu follows a modern, decoupled architecture centered around a React Native mobile application and a Supabase backend-as-a-service (BaaS).
+KalaSetu follows a modern, decoupled architecture centered around a React Native mobile application (Expo SDK 54) and a high-performance **Pure FastAPI** backend running on Python 3.11+.
 
 ```mermaid
 graph TD
-    Client[Mobile App<br>React Native + Expo]
+    Client[Mobile & Web Client<br>React Native + Expo SDK 54]
     
-    subgraph Supabase Platform
-        Auth[Supabase Auth]
-        API[PostgREST API<br>Auto-generated REST/GraphQL]
-        DB[(PostgreSQL DB<br>+ pgvector)]
-        Storage[Supabase Storage<br>S3-compatible]
-        Realtime[Supabase Realtime]
-        Edge[Edge Functions<br>Deno]
+    subgraph FastAPI Application Layer
+        Uvicorn[Uvicorn ASGI Server]
+        FastAPI[FastAPI Application]
+        AuthService[Auth Service<br>JWT + OAuth2]
+        WS[FastAPI WebSockets<br>Real-Time In-App Chat]
+        APIRouters[Domain Routers<br>Artisans, Products, Buyer Feed, Orders, Quotes]
+        AIService[AI Orchestrator<br>Sarvam AI + Gemini 2.5 + XGBoost]
     end
     
-    subgraph External Services
-        AI[Google Cloud Vision / Gemini API]
-        Notifications[Expo Push Notifications]
+    subgraph Persistence & Intelligence Layer
+        DB[(PostgreSQL 16 DB<br>+ pgvector)]
+        RedisCache[(Redis 7 Cache<br>& Task Queue)]
+    end
+    
+    subgraph External Cloud Services
+        MediaStorage[AWS S3 / Cloudinary<br>Image & Audio CDN]
+        PaymentGW[Razorpay Route<br>UPI & Escrow Payouts]
+        Logistics[Shiprocket API<br>Pickup & Tracking]
+        Sarvam[Sarvam AI<br>Saaras ASR & Mayura Translation]
+        Gemini[Google Gemini 2.5 Flash<br>Multimodal Vision & Listing]
+        Push[Expo Push Notifications]
     end
 
-    Client -->|Authenticates| Auth
-    Client -->|Reads/Writes Data| API
-    Client -->|Uploads/Fetches Images| Storage
-    Client -->|Listens for updates| Realtime
+    Client -->|HTTPS REST API + JWT| FastAPI
+    Client -->|Persistent WSS Connection| WS
+    Client -->|Uploads/Fetches Media| MediaStorage
     
-    API --> DB
-    Auth --> DB
+    FastAPI --> AuthService
+    FastAPI --> APIRouters
+    FastAPI --> WS
+    FastAPI --> AIService
     
-    Client -->|Triggers complex logic| Edge
-    Storage -->|Webhooks| Edge
+    AuthService --> DB
+    APIRouters --> DB
+    APIRouters --> RedisCache
+    WS --> DB
     
-    Edge -->|AI Processing| AI
-    Edge -->|Sends Notifications| Notifications
+    AIService --> Sarvam
+    AIService --> Gemini
+    AIService --> RedisCache
+    
+    APIRouters --> PaymentGW
+    APIRouters --> Logistics
+    APIRouters --> Push
 ```
 
-## 2. Frontend Architecture (React Native)
+---
 
-The frontend is built with React Native and Expo, utilizing Expo Router for file-based navigation.
+## 2. Frontend Architecture (React Native & Expo)
 
-### 2.1 Component Hierarchy
+The frontend is built with React Native and Expo SDK 54, utilizing Expo Router for file-based navigation across two primary marketplace personas:
+
+### 2.1 Component & Route Hierarchy
 
 ```mermaid
 graph TD
     App[Root Layout] --> Providers[App Providers<br>Auth, Theme, QueryClient]
     Providers --> Nav[Expo Router Navigation]
     
-    Nav --> AuthStack[Auth Stack]
-    Nav --> ArtisanTabs[Artisan Tab Stack]
-    Nav --> CustomerTabs[Customer Tab Stack]
+    Nav --> AuthStack[Auth Stack `(auth)`]
+    Nav --> ArtisanTabs[Artisan Portal `(artisan)`]
+    Nav --> CustomerTabs[Buyer Storefront `(customer)`]
     
-    ArtisanTabs --> AHome[Artisan Home]
-    ArtisanTabs --> AProducts[Product Management]
+    AuthStack --> ALogin[Artisan Login]
+    AuthStack --> CLogin[Customer Login]
+    AuthStack --> AReg[Artisan Registration]
+    
+    ArtisanTabs --> AHome[Artisan Home Dashboard]
+    ArtisanTabs --> AProducts[Product Management & 5-Step AI Voice Flow]
+    ArtisanTabs --> AOrders[Order Lifecycle: Prepare, Shipped, Completed]
+    ArtisanTabs --> AMessages[Inquiries & Quotes]
     ArtisanTabs --> AProfile[Craft Passport]
     
-    CustomerTabs --> CHome[Discovery Feed]
-    CustomerTabs --> CSearch[Search]
-    CustomerTabs --> CFavorites[Favorites]
+    CustomerTabs --> CHome[Discovery Feed & Story Hub]
+    CustomerTabs --> CMap[Interactive Regional Craft Map]
+    CustomerTabs --> CProduct[Storytelling Product & Maker Audio]
+    CustomerTabs --> CQuotes[Quote Review & Razorpay Checkout]
+    CustomerTabs --> CFavorites[Saved Heirlooms]
 ```
 
 ### 2.2 State Management Architecture
+1. **Server State (TanStack Query):** Manages asynchronous data fetching, caching, deduplication, and optimistic background updates from the FastAPI backend.
+2. **Shared Client State (Zustand):** Manages global synchronous state such as user authentication tokens, active role (artisan vs. buyer), and selected language.
+3. **Local UI State (React `useState`):** Manages component-specific state like modal sheets, camera flashes, and audio recorder toggles.
 
-We use a layered approach to state management:
+### 2.3 Form & Input Architecture
+- **Voice-First Input:** `expo-av` captures native regional audio recordings with real-time waveform visualizers.
+- **Image Capture & Caching:** `expo-image` provides memory and disk caching with blurhash placeholders to eliminate scrolling lag.
 
-1.  **Server State (TanStack Query):** Manages all asynchronous data fetching, caching, synchronization, and background updates from Supabase.
-2.  **Shared Client State (Zustand):** Manages global synchronous state such as user authentication session, selected language, and theme preferences.
-3.  **Local UI State (React `useState`):** Manages component-specific state like form inputs, modal visibility, or toggles.
+---
 
-### 2.3 Form Architecture
+## 3. Backend Architecture (Pure FastAPI)
 
-Forms (especially artisan registration and product adding) use:
--   **React Hook Form:** For performance (uncontrolled inputs) and complex validation logic.
--   **Zod:** For schema-based validation and type inference.
-
-## 3. Backend Architecture (Supabase)
-
-Supabase provides the entire backend infrastructure, eliminating the need for a custom Node.js/Python backend for MVP.
+KalaSetu utilizes a custom asynchronous Python backend built with **FastAPI** to maximize execution speed, maintain strict type safety via Pydantic v2, and eliminate third-party vendor lock-in.
 
 ### 3.1 Data Flow
+1. **Client Request:** The mobile/web client makes HTTPS requests to the FastAPI backend attaching a standard `Authorization: Bearer <JWT>` header.
+2. **FastAPI Dependencies:** Injectable dependencies validate JWT signatures, extract user roles, and provide asynchronous database sessions (`get_db`).
+3. **Domain Services:** Encapsulate business logic (e.g. order escrow lifecycle, quote expiration, pricing calculations).
+4. **SQLAlchemy 2.0 (Async):** Non-blocking ORM queries via `asyncpg` ensure high concurrency without thread starvation.
 
-1.  **Client Request:** The mobile app uses `@supabase/supabase-js` to make requests.
-2.  **PostgREST:** Supabase automatically exposes PostgreSQL tables as a RESTful API via PostgREST.
-3.  **Authentication:** Requests are authenticated using JWTs issued by Supabase Auth.
-4.  **Authorization (RLS):** PostgreSQL Row Level Security (RLS) policies enforce data access control at the database level. For example, an artisan can only update their own products.
+### 3.2 Real-Time In-App Messaging Architecture (WebSockets)
+- **FastAPI WebSockets (`/ws/chat/{inquiry_id}`):** Provides full-duplex, persistent socket communication between buyers and artisans.
+- **Connection Manager:** Tracks active connections by user and inquiry room.
+- **Message Persistence:** Every text and audio message is persisted in PostgreSQL so chat history is synchronized across devices.
+- **Push Notification Fallback:** If the recipient is offline when a WebSocket message is sent, an Expo Push Notification is dispatched immediately.
 
-### 3.2 Edge Functions
+---
 
-Supabase Edge Functions (written in TypeScript/Deno) handle logic that cannot or should not be executed on the client:
--   **AI Integration:** Calling external AI APIs (like Google Cloud Vision or Gemini) to classify crafts or translate text.
--   **Push Notifications:** Sending payloads to the Expo Push Notification service when inquiries are made.
--   **Complex Data Aggregation:** Scripts that need to summarize data across many tables efficiently.
+## 4. Search & AI Intelligence Architecture ("Sahayak AI")
 
-## 4. Search & AI Architecture
+### 4.1 Speech-to-Text & Regional Language (Sarvam AI)
+- **Saaras ASR:** Converts regional artisan voice notes (Marathi, Hindi, Gujarati, Bengali, etc.) into accurate text, trained specifically on rural Indian accents.
+- **Mayura Translation:** Asynchronously translates artisan stories and audio captions into English for urban and global buyers.
 
-### 4.1 MVP Search (PostgreSQL FTS)
+### 4.2 Multimodal Vision & Listing Generation (Google Gemini 2.5 Flash)
+- Analyzes uploaded craft photos combined with the transcribed artisan voice prompt.
+- Extracts structured attributes: category, raw materials, traditional weaving/pottery technique, dimensions, and craft story.
 
-For the MVP, we utilize PostgreSQL's built-in Full-Text Search.
--   **Implementation:** Create a generated `tsvector` column combining craft title, description, and artisan name. Create a GIN index on this column.
--   **Pros:** Zero extra infrastructure, strongly consistent with database.
--   **Cons:** Limited typo tolerance, complex multilingual configuration.
+### 4.3 AI Guiding Shield & Price Prediction (XGBoost)
+- Predicts fair market price ranges based on:
+  $$\text{Price} = \text{Raw Materials} + (\text{Labor Hours} \times \text{Fair Wage Index}) + \text{Packaging/Logistics} + \text{Artisan Margin}$$
+- **XGBoost Regression Model:** Evaluates historical marketplace transactions, seasonal festival demand (e.g. Diwali clayware), and regional material cost fluctuations.
 
-### 4.2 Future Search & Recommendations (pgvector)
+### 4.4 Semantic Natural Language Search (PostgreSQL pgvector)
+- Craft titles, descriptions, and story transcripts are embedded using multilingual vector models.
+- Stored directly in PostgreSQL using the `pgvector` extension.
+- Buyers can query using natural language (e.g. *"traditional clay water cooler"*) which semantically matches vernacular titles (e.g. *"Mitti ka Matka"*).
 
-To implement semantic search and recommendations:
-1.  Text descriptions and image tags are embedded using an embedding model (e.g., via Edge Functions calling OpenAI/Cohere).
-2.  Embeddings are stored in a `vector` column in PostgreSQL using the `pgvector` extension.
-3.  Searches perform cosine similarity queries (`<=>`) against the `vector` column to find semantically related crafts.
+---
 
-## 5. Security Architecture
+## 5. Security & Escrow Architecture
 
--   **Authentication:** Managed by Supabase Auth (Google OAuth, Phone/OTP).
--   **Data Security:** Strictly enforced via PostgreSQL Row Level Security (RLS). Clients connect directly to the DB, but RLS ensures they only see/modify permitted rows.
--   **API Keys:** Client keys are public (anon key). Service role keys are strictly kept within Edge Functions and never exposed to the client.
+- **Authentication:** OAuth2 Password Bearer flow issuing signed JWT tokens (HMAC-SHA256) with role-based access control (RBAC).
+- **Payment Escrow (Razorpay Route):** Buyer payment is captured into an escrow hold at checkout. Funds are automatically disbursed to the artisan's verified bank account upon delivery confirmation.
+- **Sensitive Data & Webhook Security:** Webhook payloads from Razorpay and Shiprocket are cryptographically verified using HMAC secret signatures.
 
-## 6. Offline / Low Connectivity Strategy
+---
 
--   **Caching:** TanStack Query caches API responses. If a network request fails, the app serves the last known good state from the cache.
--   **Image Caching:** `expo-image` heavily caches images on disk, crucial for browsing the catalog on spotty networks.
--   **Optimistic Updates:** For actions like "favoriting" a craft, the UI updates immediately. If the network request fails, it rolls back gracefully.
+## 6. Offline & Low-Connectivity Strategy
+
+- **TanStack Query Caching:** Cached API responses allow instant screen rendering even on 2G/3G networks.
+- **Audio & Draft Persistence:** Audio recordings and draft product listings are buffered in `AsyncStorage` if network disconnects during capture and retried automatically.
+- **Image Disk Caching:** `expo-image` caches decoded bitmaps to disk, ensuring smooth catalog browsing in offline or weak-signal areas.
