@@ -70,9 +70,34 @@ KalaSetu uses a warm, handcrafted visual identity inspired by Indian craft tradi
 - **Artisan Profile (`profile.tsx`):** Craft passport, verification badges, story, and settings.
 
 ### 🔐 Authentication Flow
-- **Artisan & Customer Login:** Stacked hero cards onboarding with Google sign-in.
-- **Artisan Registration:** Multi-step accessible registration with state/district selection and craft specialization.
+- **Artisan & Customer Login:** Email/password sign-in using Supabase Auth. Until profile-trigger setup is complete, accounts must already exist in Supabase Auth and have a matching `public.profiles` row.
+- **Account creation:** Deferred until the profile trigger and onboarding are connected. Google and phone OTP are also deferred.
+- **Artisan Registration:** Multi-step accessible registration UI; database persistence is not connected yet.
 - **Passport Creation:** Animated handcrafted loading sequence.
+
+The Expo app reads `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the repository-root `.env` file. Use only the publishable key in the app; never put a Supabase secret/service-role key there. Native sessions currently use AsyncStorage, which is not encrypted at rest; replace it with secure storage before production.
+
+---
+
+## 🧩 Backend (Initial AI Product-Digitalization API)
+
+The FastAPI AI service lives in `backend/`; Supabase is the identity and database source of truth. The AI endpoint verifies each Supabase access token, accepts an image and voice recording, transcribes the audio with Sarvam Saaras, and returns a structured product draft from Gemini for the artisan to review. It does not save or publish drafts yet; the Expo capture screens are still UI prototypes.
+
+Run it from PowerShell:
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+# Add the Supabase project URL/public key and provider API keys to backend\.env
+uvicorn app.main:app --reload
+```
+
+Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SARVAM_API_KEY`, and `GEMINI_API_KEY` in `backend\.env`. The API is available at `http://127.0.0.1:8000`; interactive docs are at `/docs`. `GET /health` checks service availability, and authenticated `POST /api/v1/products/digitalize` accepts multipart fields `image`, `audio`, and optional `language_code` (for example `mr-IN`). Send the Supabase access token as `Authorization: Bearer <token>`.
+
+Run backend tests from `backend/` with `pytest`.
 
 ---
 
@@ -86,12 +111,12 @@ KalaSetu Home
      │          ▼
      │    Artisan Login
      │          │
-     │          ├── Sign in with Google
+     │          ├── Sign in with email/password
      │          │
-     │          └── Create Artisan Account
+     │          └── Account creation (after profile-trigger setup)
      │                     │
      │                     ▼
-     │              Artisan Registration
+     │              Artisan Registration (not yet connected to persistence)
      │                     │
      │                     ▼
      │              Artisan Portal (Home · Products · Orders · Inquiries · Profile)

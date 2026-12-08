@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   View,
   Text,
@@ -12,12 +12,12 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import HeroCardStack from '@/components/hero-card-stack';
+import EmailPasswordSignIn from '@/components/email-password-sign-in';
 
 import { Colors as COLORS } from '@/constants/colors';
 
 export default function ArtisanLoginScreen() {
   const router = useRouter();
-  const [isConnecting, setIsConnecting] = useState(false);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -25,14 +25,6 @@ export default function ArtisanLoginScreen() {
     } else {
       router.replace('/');
     }
-  };
-
-  const handleGoogleSignIn = () => {
-    setIsConnecting(true);
-    setTimeout(() => {
-      setIsConnecting(false);
-      router.push('/artisan-registration');
-    }, 1500);
   };
 
   return (
@@ -77,33 +69,10 @@ export default function ArtisanLoginScreen() {
 
         <View style={styles.loginCard}>
           <Text style={styles.cardTitle}>Sign in to continue</Text>
-          
-          <Pressable 
-            style={({ pressed }) => [
-              styles.googleButton,
-              pressed && styles.buttonPressed,
-              isConnecting && styles.buttonDisabled
-            ]}
-            onPress={handleGoogleSignIn}
-            disabled={isConnecting}
-          >
-            {isConnecting ? (
-              <>
-                <MaterialCommunityIcons name="loading" size={20} color={COLORS.primary} />
-                <Text style={[styles.googleButtonText, { color: COLORS.primary }]}>Connecting to Google...</Text>
-              </>
-            ) : (
-              <>
-                <MaterialCommunityIcons name="google" size={20} color="#4285F4" />
-                <Text style={styles.googleButtonText}>Sign in with Google</Text>
-              </>
-            )}
-          </Pressable>
-          
-          <View style={styles.secureContainer}>
-            <MaterialCommunityIcons name="lock" size={14} color={COLORS.sage} />
-            <Text style={styles.secureText}>Secure sign-in with Google.</Text>
-          </View>
+          <EmailPasswordSignIn
+            expectedRole="artisan"
+            onSignedIn={() => router.replace('/home')}
+          />
         </View>
 
         <View style={styles.benefitsContainer}>
@@ -119,8 +88,7 @@ export default function ArtisanLoginScreen() {
 
         <View style={styles.footer}>
           <Text style={styles.footerText}>
-            New to KalaSetu?{' '}
-            <Text style={styles.footerLink}>Create Artisan Account</Text>
+            Artisan account creation will be available after profile setup is connected.
           </Text>
           <View style={styles.languageContainer}>
             <Text style={styles.languageLabel}>Language:</Text>
@@ -265,41 +233,6 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginBottom: 14,
   },
-  googleButton: {
-    width: '100%',
-    height: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-  },
-  buttonPressed: {
-    backgroundColor: '#FFF1EA',
-    borderColor: '#8A726A',
-  },
-  buttonDisabled: {
-    opacity: 0.7,
-  },
-  googleButtonText: {
-    fontSize: 14.5,
-    fontWeight: '600',
-    color: COLORS.text,
-  },
-  secureContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 12,
-  },
-  secureText: {
-    fontSize: 11.5,
-    fontWeight: '500',
-    color: COLORS.textSecondary,
-  },
   benefitsContainer: {
     marginTop: 20,
     paddingHorizontal: 6,
@@ -322,11 +255,6 @@ const styles = StyleSheet.create({
   footerText: {
     fontSize: 13,
     color: COLORS.textSecondary,
-  },
-  footerLink: {
-    color: COLORS.primary,
-    fontWeight: '600',
-    textDecorationLine: 'underline',
   },
   languageContainer: {
     flexDirection: 'row',
