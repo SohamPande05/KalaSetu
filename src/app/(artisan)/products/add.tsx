@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -8,48 +9,134 @@ import {
   SafeAreaView,
   Platform,
   StatusBar,
-  Alert,
 } from 'react-native';
 import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import { File } from 'expo-file-system';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import { DetailHeader } from '@/components/ui';
-
-const CRAFT_PHOTOS = [
-  'https://images.unsplash.com/photo-1594736797933-d0e501ba2fe8?q=80&w=800&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1611652022419-a9419f74343d?q=80&w=800&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1606760227091-3dd870d97f1d?q=80&w=800&auto=format&fit=crop',
-];
+import {
+  getProductImageMimeType,
+  MAX_PRODUCT_IMAGE_BYTES,
+  MAX_PRODUCT_PHOTOS,
+  type ProductPhotoAsset,
+} from '@/lib/product-media';
 
 export default function CaptureCraftPhotoScreen() {
   const router = useRouter();
-  const [capturedPhotos, setCapturedPhotos] = useState<string[]>([CRAFT_PHOTOS[0]]);
+  const [capturedPhotos, setCapturedPhotos] = useState<ProductPhotoAsset[]>([]);
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState(0);
-  const [flashOn, setFlashOn] = useState(false);
   const [currentLanguage, setCurrentLanguage] = useState('मराठी (Marathi)');
+  const [isPickingPhoto, setIsPickingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState('');
 
-  const handleCapturePhoto = () => {
-    if (capturedPhotos.length >= 4) {
-      Alert.alert('Maximum Photos Reached', 'You can upload up to 4 angles of your craft.');
+  const handleChoosePhotos = async (source: 'camera' | 'library') => {
+    const remainingSlots = MAX_PRODUCT_PHOTOS - capturedPhotos.length;
+    if (remainingSlots <= 0) {
+      setPhotoError(`You can add up to ${MAX_PRODUCT_PHOTOS} product photos.`);
       return;
     }
-    const nextPhoto = CRAFT_PHOTOS[capturedPhotos.length % CRAFT_PHOTOS.length];
-    setCapturedPhotos(prev => [...prev, nextPhoto]);
-    setSelectedPhotoIndex(capturedPhotos.length);
+
+    setPhotoError('');
+    setIsPickingPhoto(true);
+    try {
+      if (source === 'camera') {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          setPhotoError('Allow camera access to take a product photo.');
+          return;
+        }
+      }
+
+      const result =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync({
+              mediaTypes: ['images'],
+              allowsEditing: false,
+              quality: 0.8,
+            })
+          : await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              allowsEditing: false,
+              allowsMultipleSelection: true,
+              selectionLimit: remainingSlots,
+              quality: 0.8,
+            });
+
+      if (result.canceled) return;
+
+      const acceptedPhotos: ProductPhotoAsset[] = [];
+      const rejectedReasons: string[] = [];
+      for (const [index, asset] of result.assets.slice(0, remainingSlots).entries()) {
+        const mimeType = getProductImageMimeType(asset.mimeType, asset.fileName, asset.uri);
+        if (!mimeType) {
+          rejectedReasons.push('Choose JPEG, PNG, or WebP images.');
+          continue;
+        }
+
+        const fileSize =
+          asset.fileSize ??
+          asset.file?.size ??
+          (Platform.OS === 'web' ? null : new File(asset.uri).size);
+        if (typeof fileSize !== 'number' || fileSize <= 0) {
+          rejectedReasons.push('Could not read a selected photo. Please choose it again.');
+          continue;
+        }
+        if (fileSize > MAX_PRODUCT_IMAGE_BYTES) {
+          rejectedReasons.push('Each photo must be 10 MB or smaller.');
+          continue;
+        }
+
+        const extension = mimeType.split('/')[1];
+        acceptedPhotos.push({
+          uri: asset.uri,
+          mimeType,
+          fileName: asset.fileName || `product-photo-${Date.now()}-${index}.${extension}`,
+          fileSize,
+        });
+      }
+
+      if (acceptedPhotos.length) {
+        setCapturedPhotos((current) => [...current, ...acceptedPhotos].slice(0, MAX_PRODUCT_PHOTOS));
+        setSelectedPhotoIndex(capturedPhotos.length + acceptedPhotos.length - 1);
+      }
+      if (rejectedReasons.length) {
+        setPhotoError([...new Set(rejectedReasons)].join(' '));
+      } else if (!acceptedPhotos.length) {
+        setPhotoError('No product photo was selected.');
+      }
+    } catch (error) {
+      setPhotoError(
+        error instanceof Error ? error.message : 'Could not open the camera or photo library.'
+      );
+    } finally {
+      setIsPickingPhoto(false);
+    }
   };
 
   const handleRemovePhoto = (index: number) => {
     if (capturedPhotos.length <= 1) {
-      Alert.alert('Cover Photo Required', 'You need at least 1 photo of your craft.');
+      setPhotoError('Keep at least one product photo to continue.');
       return;
     }
-    setCapturedPhotos(prev => prev.filter((_, i) => i !== index));
-    setSelectedPhotoIndex(0);
+    setCapturedPhotos((current) => current.filter((_, currentIndex) => currentIndex !== index));
+    setSelectedPhotoIndex((current) =>
+      current === index ? Math.max(0, index - 1) : current > index ? current - 1 : current
+    );
+    setPhotoError('');
   };
 
   const handleProceedToVoice = () => {
-    router.push('/products/voice-record' as any);
+    if (!capturedPhotos.length) {
+      setPhotoError('Take or choose at least one product photo before continuing.');
+      return;
+    }
+    router.push({
+      pathname: '/products/voice-record',
+      params: { photos: JSON.stringify(capturedPhotos) },
+    } as any);
   };
 
   return (
@@ -87,31 +174,32 @@ export default function CaptureCraftPhotoScreen() {
 
         {/* Viewfinder Card */}
         <View style={styles.viewfinderCard}>
-          <Image
-            source={{ uri: capturedPhotos[selectedPhotoIndex] || CRAFT_PHOTOS[0] }}
-            style={styles.viewfinderImage}
-            resizeMode="cover"
-          />
+          {capturedPhotos[selectedPhotoIndex] ? (
+            <Image
+              source={{ uri: capturedPhotos[selectedPhotoIndex].uri }}
+              style={styles.viewfinderImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={styles.emptyViewfinder}>
+              <MaterialCommunityIcons name="image-plus-outline" size={40} color="#FFFFFF" />
+              <Text style={styles.placeNoticeText}>Take or choose a product photo</Text>
+            </View>
+          )}
 
           {/* Viewfinder Overlays */}
           <View style={styles.viewfinderHeaderOverlay}>
-            {/* Ready to capture badge */}
             <View style={styles.readyBadge}>
-              <View style={styles.greenDot} />
-              <Text style={styles.readyText}>Ready to capture</Text>
-            </View>
-
-            {/* Flash toggle */}
-            <Pressable
-              style={styles.flashBtn}
-              onPress={() => setFlashOn(!flashOn)}
-            >
-              <MaterialCommunityIcons
-                name={flashOn ? "flash" : "flash-off"}
-                size={20}
-                color="#FFFFFF"
+              <View
+                style={[
+                  styles.greenDot,
+                  !capturedPhotos.length && styles.emptyPhotoDot,
+                ]}
               />
-            </Pressable>
+              <Text style={styles.readyText}>
+                {capturedPhotos.length ? 'Photo selected' : 'Photo required'}
+              </Text>
+            </View>
           </View>
 
           {/* Viewfinder Corner Framing Brackets */}
@@ -132,33 +220,68 @@ export default function CaptureCraftPhotoScreen() {
 
         {/* Take Photo Action Button */}
         <Pressable
-          style={({ pressed }) => [styles.captureBtn, pressed && styles.pressedScale]}
-          onPress={handleCapturePhoto}
+          accessibilityRole="button"
+          disabled={isPickingPhoto || capturedPhotos.length >= MAX_PRODUCT_PHOTOS}
+          style={({ pressed }) => [
+            styles.captureBtn,
+            pressed && styles.pressedScale,
+            (isPickingPhoto || capturedPhotos.length >= MAX_PRODUCT_PHOTOS) &&
+              styles.captureBtnDisabled,
+          ]}
+          onPress={() => handleChoosePhotos('camera')}
         >
-          <MaterialCommunityIcons name="camera" size={26} color="#FFFFFF" />
-          <Text style={styles.captureBtnText}>Take Photo</Text>
-          <View style={styles.marathiBtnPill}>
-            <Text style={styles.marathiBtnText}>फोटो घ्या</Text>
-          </View>
+          {isPickingPhoto ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <>
+              <MaterialCommunityIcons name="camera" size={26} color="#FFFFFF" />
+              <Text style={styles.captureBtnText}>Take Photo</Text>
+              <View style={styles.marathiBtnPill}>
+                <Text style={styles.marathiBtnText}>फोटो घ्या</Text>
+              </View>
+            </>
+          )}
         </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          disabled={isPickingPhoto || capturedPhotos.length >= MAX_PRODUCT_PHOTOS}
+          style={({ pressed }) => [
+            styles.libraryBtn,
+            pressed && styles.pressedState,
+            (isPickingPhoto || capturedPhotos.length >= MAX_PRODUCT_PHOTOS) &&
+              styles.captureBtnDisabled,
+          ]}
+          onPress={() => handleChoosePhotos('library')}
+        >
+          <MaterialCommunityIcons name="image-multiple-outline" size={20} color={COLORS.primary} />
+          <Text style={styles.libraryBtnText}>Choose from gallery</Text>
+        </Pressable>
+        {!!photoError && (
+          <Text accessibilityRole="alert" style={styles.photoError}>
+            {photoError}
+          </Text>
+        )}
 
         {/* Captured Photos Strip */}
         <View style={styles.thumbnailSection}>
           <View style={styles.thumbnailHeaderRow}>
-            <Text style={styles.thumbnailTitle}>Captured Angles ({capturedPhotos.length}/4)</Text>
+            <Text style={styles.thumbnailTitle}>
+              Product photos ({capturedPhotos.length}/{MAX_PRODUCT_PHOTOS})
+            </Text>
             <Text style={styles.thumbnailSubtitle}>Tap to preview or remove</Text>
           </View>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbnailList}>
-            {capturedPhotos.map((uri, idx) => {
+            {capturedPhotos.map((photo, idx) => {
               const isSelected = idx === selectedPhotoIndex;
               return (
-                <View key={`photo-${idx}`} style={styles.thumbWrapper}>
+                <View key={photo.uri} style={styles.thumbWrapper}>
                   <Pressable
                     style={[styles.thumbCard, isSelected && styles.thumbCardSelected]}
                     onPress={() => setSelectedPhotoIndex(idx)}
                   >
-                    <Image source={{ uri }} style={styles.thumbImage} />
+                    <Image source={{ uri: photo.uri }} style={styles.thumbImage} />
                     {idx === 0 && (
                       <View style={styles.coverBadge}>
                         <Text style={styles.coverBadgeText}>Cover</Text>
@@ -181,7 +304,7 @@ export default function CaptureCraftPhotoScreen() {
             {capturedPhotos.length < 4 && (
               <Pressable
                 style={({ pressed }) => [styles.addSlotBtn, pressed && styles.pressedState]}
-                onPress={handleCapturePhoto}
+                onPress={() => handleChoosePhotos('library')}
               >
                 <MaterialCommunityIcons name="camera-plus-outline" size={26} color={COLORS.primary} />
                 <Text style={styles.addSlotText}>+ Slot</Text>
@@ -210,7 +333,13 @@ export default function CaptureCraftPhotoScreen() {
       {/* Bottom Sticky Navigation Dock */}
       <View style={styles.bottomDock}>
         <Pressable
-          style={({ pressed }) => [styles.nextBtn, pressed && styles.pressedScale]}
+          accessibilityRole="button"
+          disabled={!capturedPhotos.length || isPickingPhoto}
+          style={({ pressed }) => [
+            styles.nextBtn,
+            pressed && styles.pressedScale,
+            (!capturedPhotos.length || isPickingPhoto) && styles.captureBtnDisabled,
+          ]}
           onPress={handleProceedToVoice}
         >
           <View style={styles.nextBtnContent}>
@@ -231,6 +360,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  emptyPhotoDot: {
+    backgroundColor: COLORS.error,
+  },
   langPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -240,10 +372,34 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 20,
   },
+  captureBtnDisabled: {
+    opacity: 0.65,
+  },
   langText: {
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.secondary,
+  },
+  libraryBtn: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 22,
+    marginTop: 10,
+  },
+  libraryBtnText: {
+    color: COLORS.primary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  photoError: {
+    color: COLORS.error,
+    fontSize: 12,
+    marginTop: 8,
   },
   scrollContent: {
     paddingHorizontal: 16,
@@ -291,6 +447,12 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  emptyViewfinder: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
   viewfinderHeaderOverlay: {
     position: 'absolute',
     top: 14,
@@ -322,16 +484,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
-  },
-  flashBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(30, 20, 15, 0.65)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
   },
   cornerBracket: {
     position: 'absolute',

@@ -94,18 +94,23 @@ Build KalaSetu's artisan digitalization and market-linkage workflow around the e
 
 ### 4. Product media capture and Storage
 
+**Implementation status:** Real local image capture/selection and audio record/playback/retake are implemented. The media handoff reaches the review prototype, but no upload or product persistence occurs. A private Storage SQL Editor patch is prepared and remains unapplied; the Step 4 review gate is pending.
+
 **Work**
 
 - Replace simulated photo selection with real image capture/picking.
 - Replace the simulated recording timer with real audio recording and a usable review/retake flow.
-- Configure a product-image bucket and owner-scoped Storage policies.
-- Define audio size/type limits and whether audio is temporary or retained; do not retain recordings without a product need.
+- Use Expo ImagePicker/Audio on Web/Chrome and Android. Limit images to four JPEG/PNG/WebP files up to 10 MB each; limit retained product audio to MP4/WebM, 2 minutes, and 10 MB.
+- Retain the voice story with its product in private Storage, readable only by its artisan. Keep product images private until public listing access is reviewed.
+- Use object paths under `<artisan-uuid>/<product-id>/...`; never treat a private audio object path as a public URL.
+- Prepare an incremental SQL Editor patch for bucket settings, owner-folder Storage policies, and a nullable product audio path. Do not apply it without checking the existing live Storage configuration.
+- Keep media local until a later product-save step; document that abandoned local files currently rely on platform cache cleanup.
 
 **Done when**
 
-- The app supplies real image and audio files with accurate MIME types.
-- Upload access is owner-scoped and invalid/oversized media is rejected.
-- Media lifecycle and cleanup behavior are documented.
+- The app supplies local image and audio files with supported MIME types; malformed and oversized media is rejected.
+- The reviewed Storage patch enforces private buckets, size/type limits, and owner-folder access without changing mismatched existing buckets.
+- Media lifecycle and the remaining local-cache cleanup/persistence work are documented.
 
 **Review gate:** Test on the agreed target platform(s), show Storage policies and results, then wait for approval.
 

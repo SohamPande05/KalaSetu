@@ -13,13 +13,24 @@ import {
   Alert,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import { DetailHeader } from '@/components/ui';
+import { parseProductPhotos, parseProductRecording } from '@/lib/product-media';
 
 export default function ReviewCraftScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    photos?: string | string[];
+    recording?: string | string[];
+  }>();
+  const { photos, error: photosError } = parseProductPhotos(params.photos);
+  const { recording, error: recordingError } = parseProductRecording(params.recording);
+  const mediaError = photosError || recordingError;
+  const audioPlayer = useAudioPlayer(recording?.uri ?? null);
+  const audioPlayerStatus = useAudioPlayerStatus(audioPlayer);
 
   // Field states
   const [title, setTitle] = useState('Handwoven Bamboo Basket');
@@ -37,15 +48,25 @@ export default function ReviewCraftScreen() {
   );
   const [price, setPrice] = useState('850');
 
-  // Audio Preview State
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-
   // Edit Modal State
   const [editModalField, setEditModalField] = useState<string | null>(null);
   const [tempEditValue, setTempEditValue] = useState('');
 
-  const toggleAudio = () => {
-    setIsPlayingAudio(!isPlayingAudio);
+  const toggleAudio = async () => {
+    if (!recording) return;
+    try {
+      if (audioPlayerStatus.playing) {
+        audioPlayer.pause();
+      } else {
+        if (audioPlayerStatus.didJustFinish) await audioPlayer.seekTo(0);
+        audioPlayer.play();
+      }
+    } catch (error) {
+      Alert.alert(
+        'Audio playback failed',
+        error instanceof Error ? error.message : 'Could not play the product story.'
+      );
+    }
   };
 
   const handleOpenEdit = (field: string, currentVal: string) => {
@@ -62,6 +83,7 @@ export default function ReviewCraftScreen() {
   };
 
   const handleProceedToPricing = () => {
+    if (mediaError || !recording) return;
     router.push('/products/price-recommendation' as any);
   };
 
@@ -84,12 +106,12 @@ export default function ReviewCraftScreen() {
         {/* Status & Celebration Banner */}
         <View style={styles.celebrationBanner}>
           <View style={styles.sahayakTagRow}>
-            <MaterialCommunityIcons name="auto-fix" size={18} color={COLORS.primary} />
-            <Text style={styles.sahayakTagText}>KALALSETU SAHAYAK AI</Text>
+            <MaterialCommunityIcons name="information-outline" size={18} color={COLORS.primary} />
+            <Text style={styles.sahayakTagText}>REVIEW PROTOTYPE</Text>
           </View>
-          <Text style={styles.celebrationTitle}>Your product is ready!</Text>
+          <Text style={styles.celebrationTitle}>Your media is ready</Text>
           <Text style={styles.celebrationSubtitle}>
-            We've prepared a listing from your photo and voice.
+            Listing text below is sample content; AI generation and saving are not connected yet.
           </Text>
         </View>
 
@@ -97,50 +119,57 @@ export default function ReviewCraftScreen() {
         <Pressable
           style={({ pressed }) => [
             styles.audioPillBtn,
-            isPlayingAudio && styles.audioPillBtnActive,
+            audioPlayerStatus.playing && styles.audioPillBtnActive,
             pressed && styles.pressedState,
           ]}
-          onPress={toggleAudio}
+          disabled={!recording}
+          onPress={() => void toggleAudio()}
         >
           <View style={styles.audioPillLeft}>
             <View style={styles.audioMicCircle}>
               <MaterialCommunityIcons
-                name={isPlayingAudio ? 'pause' : 'volume-high'}
+                name={audioPlayerStatus.playing ? 'pause' : 'volume-high'}
                 size={22}
                 color="#FFFFFF"
               />
             </View>
             <View style={styles.audioPillTextWrap}>
-              <Text style={styles.audioPillTitle}>Listen in Marathi / ऐका</Text>
+              <Text style={styles.audioPillTitle}>Product story recording</Text>
               <Text style={styles.audioPillSub}>
-                {isPlayingAudio
-                  ? 'Playing listing narration...'
-                  : 'Tap to hear your product listing read aloud'}
+                {recording
+                  ? `${audioPlayerStatus.playing ? 'Playing' : 'Play'} • ${recording.durationSeconds}s`
+                  : mediaError}
               </Text>
             </View>
           </View>
 
           <View style={styles.waveletContainer}>
-            <View style={[styles.waveletBar, { height: isPlayingAudio ? 16 : 8 }]} />
-            <View style={[styles.waveletBar, { height: isPlayingAudio ? 26 : 14 }]} />
-            <View style={[styles.waveletBar, { height: isPlayingAudio ? 18 : 10 }]} />
+            <View style={[styles.waveletBar, { height: audioPlayerStatus.playing ? 16 : 8 }]} />
+            <View style={[styles.waveletBar, { height: audioPlayerStatus.playing ? 26 : 14 }]} />
+            <View style={[styles.waveletBar, { height: audioPlayerStatus.playing ? 18 : 10 }]} />
           </View>
         </Pressable>
 
         {/* Editorial Image Canvas */}
         <View style={styles.imageCanvasCard}>
-          <Image
-            source={{
-              uri: 'https://images.unsplash.com/photo-1594736797933-d0e501ba2fe8?q=80&w=800&auto=format&fit=crop',
-            }}
-            style={styles.canvasImage}
-            resizeMode="cover"
-          />
+          {photos[0] ? (
+            <Image
+              source={{ uri: photos[0].uri }}
+              style={styles.canvasImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={styles.photoPlaceholder}>
+              <MaterialCommunityIcons name="image-off-outline" size={40} color={COLORS.textMuted} />
+            </View>
+          )}
 
           {/* Top Craft Verified Badge */}
           <View style={styles.verifiedBadge}>
-            <MaterialCommunityIcons name="check-decagram" size={16} color={COLORS.secondary} />
-            <Text style={styles.verifiedBadgeText}>Verified Weave</Text>
+            <MaterialCommunityIcons name="image-multiple-outline" size={16} color={COLORS.secondary} />
+            <Text style={styles.verifiedBadgeText}>
+              {photos.length} photo{photos.length === 1 ? '' : 's'} selected
+            </Text>
           </View>
 
           {/* Quick Edit Photo Trigger */}
@@ -152,6 +181,11 @@ export default function ReviewCraftScreen() {
             <Text style={styles.editPhotoText}>Edit Photo ✎</Text>
           </Pressable>
         </View>
+        {!!mediaError && (
+          <Text accessibilityRole="alert" style={styles.mediaErrorText}>
+            {mediaError}
+          </Text>
+        )}
 
         {/* Trust Reassurance Box */}
         <View style={styles.trustBox}>
@@ -159,7 +193,7 @@ export default function ReviewCraftScreen() {
           <View style={styles.trustTextWrap}>
             <Text style={styles.trustTitle}>You have full control</Text>
             <Text style={styles.trustDesc}>
-              AI makes initial recommendations, not final facts. You can correct anything before publishing.
+              This prototype shows sample listing details. Real AI suggestions and saving are not connected yet.
             </Text>
           </View>
         </View>
@@ -301,7 +335,13 @@ export default function ReviewCraftScreen() {
         </View>
 
         <Pressable
-          style={({ pressed }) => [styles.primaryCtaBtn, pressed && styles.pressedScale]}
+          accessibilityRole="button"
+          disabled={!!mediaError || !recording}
+          style={({ pressed }) => [
+            styles.primaryCtaBtn,
+            pressed && styles.pressedScale,
+            (!!mediaError || !recording) && styles.disabledButton,
+          ]}
           onPress={handleProceedToPricing}
         >
           <Text style={styles.primaryCtaText}>Looks Good</Text>
@@ -447,6 +487,19 @@ const styles = StyleSheet.create({
   canvasImage: {
     width: '100%',
     height: '100%',
+  },
+  photoPlaceholder: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mediaErrorText: {
+    color: COLORS.error,
+    backgroundColor: '#FFF1EA',
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 13,
   },
   verifiedBadge: {
     position: 'absolute',
@@ -788,6 +841,9 @@ const styles = StyleSheet.create({
   },
   pressedScale: {
     transform: [{ scale: 0.98 }],
+  },
+  disabledButton: {
+    opacity: 0.5,
   },
   pressedState: {
     opacity: 0.7,

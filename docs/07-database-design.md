@@ -92,6 +92,7 @@ Individual items listed by artisans.
 | `price_min` | NUMERIC | | Price range start |
 | `price_max` | NUMERIC | | Price range end |
 | `materials` | TEXT[] | | Array of materials used |
+| `voice_story_path` | TEXT | NULL | Private Supabase Storage object path for the retained product voice story |
 | `status` | ENUM | DEFAULT 'active' | 'active', 'draft', 'sold_out' |
 | `created_at` | TIMESTAMPTZ| DEFAULT now() | |
 | `fts` | tsvector | Generated | Full-text search vector |
@@ -107,7 +108,13 @@ Images associated with products.
 | `is_primary` | BOOLEAN | DEFAULT false | Main thumbnail image |
 | `display_order`| INTEGER | DEFAULT 0 | Ordering |
 
-### 3.5 Interactions
+### 3.5 Product Media Storage
+
+The proposed Step 4 Storage setup uses private `product-images` and `product-audio` buckets. Each object path starts with the authenticated artisan's UUID (`<auth.uid()>/<product-id>/<file>`), and Storage policies limit reads, writes, updates, and deletes to that owner. Uploads are limited to 10 MB; images accept JPEG/PNG/WebP and audio accepts MP4/WebM.
+
+The product voice story is retained with the product using `products.voice_story_path`; it is not a public URL. Product images also remain in private Storage. Public listing access and signed-URL delivery require a separate reviewed design before publishing. The incremental patch is [`step-4-product-media.sql`](../supabase/sql-editor/step-4-product-media.sql) and is not applied by this repository.
+
+### 3.6 Interactions
 
 #### Table: `inquiries`
 Messages sent from customers to artisans regarding products.

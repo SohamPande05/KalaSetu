@@ -23,6 +23,7 @@ The application focuses on **simplicity, accessibility, cultural identity, and m
 *   **Framework:** [React Native](https://reactnative.dev/) & [Expo](https://expo.dev/)
 *   **Routing:** Expo Router (File-based route groups: `(artisan)`, `(auth)`)
 *   **Image Caching:** `expo-image`
+*   **Media capture:** `expo-image-picker` and `expo-audio` (Expo SDK 57)
 *   **Icons:** `@expo/vector-icons` (MaterialCommunityIcons)
 *   **Design System:** Custom tokenized palette & typography rooted in Indian craftsmanship
 
@@ -79,9 +80,17 @@ The Expo app reads `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHA
 
 ---
 
+## 📷 Product Media Capture
+
+The artisan flow captures up to four JPEG, PNG, or WebP photos (10 MB each) and a product voice story (MP4/WebM, up to 2 minutes and 10 MB). The voice story can be played back or retaken. Media is kept in local app/browser storage while the draft screens are open; it is not uploaded or saved to a product yet. Abandoned files currently rely on app/browser cache cleanup; explicit cleanup and durable persistence are pending. AI generation and listing persistence are not connected in this flow.
+
+[`step-4-product-media.sql`](./supabase/sql-editor/step-4-product-media.sql) is a proposed, incremental SQL Editor patch for private image/audio buckets, 10 MB bucket limits, owner-folder access policies, and `products.voice_story_path`. It has not been applied to Supabase. Review existing bucket settings and `storage.objects` policies before running it; the patch intentionally fails rather than changing mismatched existing bucket settings.
+
+---
+
 ## 🧩 Backend (Initial AI Product-Digitalization API)
 
-The FastAPI AI service lives in `backend/`; Supabase is the identity and database source of truth. The AI endpoint verifies each Supabase access token, accepts an image and voice recording, transcribes the audio with Sarvam Saaras, and returns a structured product draft from Gemini for the artisan to review. It does not save or publish drafts yet; the Expo capture screens are still UI prototypes.
+The FastAPI AI service lives in `backend/`; Supabase is the identity and database source of truth. The AI endpoint verifies each Supabase access token, accepts an image and voice recording, transcribes the audio with Sarvam Saaras, and returns a structured product draft from Gemini for the artisan to review. It does not save or publish drafts yet, and the Expo capture flow does not call it yet.
 
 Run it from PowerShell:
 
@@ -95,7 +104,7 @@ Copy-Item .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SARVAM_API_KEY`, and `GEMINI_API_KEY` in `backend\.env`. The API is available at `http://127.0.0.1:8000`; interactive docs are at `/docs`. `GET /health` checks service availability, and authenticated `POST /api/v1/products/digitalize` accepts multipart fields `image`, `audio`, and optional `language_code` (for example `mr-IN`). Send the Supabase access token as `Authorization: Bearer <token>`.
+Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SARVAM_API_KEY`, and `GEMINI_API_KEY` in `backend\.env`. The API is available at `http://127.0.0.1:8000`; interactive docs are at `/docs`. `GET /health` checks service availability, and authenticated `POST /api/v1/products/digitalize` accepts multipart fields `image`, `audio`, and optional `language_code` (for example `mr-IN`). Send the Supabase access token as `Authorization: Bearer <token>`. The Expo capture flow does not call this endpoint yet.
 
 Run backend tests from `backend/` with `pytest`.
 

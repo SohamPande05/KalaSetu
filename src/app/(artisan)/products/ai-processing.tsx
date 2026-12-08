@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
   View,
   Text,
@@ -8,80 +8,40 @@ import {
   SafeAreaView,
   Platform,
   StatusBar,
-  Animated,
-  Easing,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import { DetailHeader } from '@/components/ui';
+import {
+  parseProductPhotos,
+  parseProductRecording,
+} from '@/lib/product-media';
 
 export default function AiProcessingScreen() {
   const router = useRouter();
-
-  // Animation values
-  const spinAnim = useRef(new Animated.Value(0)).current;
-  const pulseScale = useRef(new Animated.Value(1)).current;
-  const [currentStep, setCurrentStep] = useState(4); // 4 = Creating details, 5 = Ready
-  const [statusPlaying, setStatusPlaying] = useState(false);
-
-  useEffect(() => {
-    // Spinner loop
-    Animated.loop(
-      Animated.timing(spinAnim, {
-        toValue: 1,
-        duration: 1800,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      })
-    ).start();
-
-    // Pulse glow loop
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseScale, {
-          toValue: 1.15,
-          duration: 1200,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseScale, {
-          toValue: 1,
-          duration: 1200,
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
-
-    // Auto advance simulation
-    const stepTimer = setTimeout(() => {
-      setCurrentStep(5);
-    }, 2400);
-
-    const navTimer = setTimeout(() => {
-      router.push('/products/review' as any);
-    }, 3800);
-
-    return () => {
-      clearTimeout(stepTimer);
-      clearTimeout(navTimer);
-    };
-  }, []);
-
-  const spinInterpolation = spinAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
+  const params = useLocalSearchParams<{
+    photos?: string | string[];
+    recording?: string | string[];
+  }>();
+  const { photos, error: photosError } = parseProductPhotos(params.photos);
+  const { recording, error: recordingError } = parseProductRecording(params.recording);
+  const mediaError = photosError || recordingError;
+  const formatDuration = (seconds: number) =>
+    `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60)
+      .toString()
+      .padStart(2, '0')}`;
 
   const handleManualProceed = () => {
-    router.push('/products/review' as any);
-  };
-
-  const handlePlayStatus = () => {
-    setStatusPlaying(true);
-    setTimeout(() => {
-      setStatusPlaying(false);
-    }, 2500);
+    if (mediaError || !recording) return;
+    router.push({
+      pathname: '/products/review',
+      params: {
+        photos: JSON.stringify(photos),
+        recording: JSON.stringify(recording),
+      },
+    } as any);
   };
 
   return (
@@ -91,7 +51,7 @@ export default function AiProcessingScreen() {
       {/* Header */}
       <DetailHeader
         title="Add Craft Product"
-        subtitle="पायरी ३: माहिती तयार होत आहे"
+        subtitle="पायरी ३: फोटो आणि आवाज तयार आहेत"
         leftIconName="arrow-left"
         onLeftPress={() => router.back()}
         rightAction={
@@ -107,135 +67,81 @@ export default function AiProcessingScreen() {
       >
         {/* Warm Tactile Product Spotlight */}
         <View style={styles.spotlightContainer}>
-          {/* Ambient Glow */}
-          <Animated.View
-            style={[
-              styles.ambientSpotlightGlow,
-              { transform: [{ scale: pulseScale }] },
-            ]}
-          />
+          <View style={styles.ambientSpotlightGlow} />
 
           {/* Squircle Photo Container (24px radius) */}
           <View style={styles.squirclePhotoFrame}>
-            <Image
-              source={{
-                uri: 'https://images.unsplash.com/photo-1594736797933-d0e501ba2fe8?q=80&w=600&auto=format&fit=crop',
-              }}
-              style={styles.spotlightImage}
-              resizeMode="cover"
-            />
+            {photos[0] ? (
+              <Image
+                source={{ uri: photos[0].uri }}
+                style={styles.spotlightImage}
+                resizeMode="cover"
+              />
+            ) : (
+              <MaterialCommunityIcons name="image-off-outline" size={44} color={COLORS.primary} />
+            )}
             {/* Audio Wave Crest Badge */}
             <View style={styles.recordedBadge}>
               <MaterialCommunityIcons name="microphone" size={15} color={COLORS.primary} />
-              <Text style={styles.recordedText}>Recorded</Text>
+              <Text style={styles.recordedText}>
+                {recording ? `Voice ${formatDuration(recording.durationSeconds)}` : 'No recording'}
+              </Text>
             </View>
           </View>
 
           {/* Cultural Torana Sparkle Emblem */}
           <View style={styles.sparkleTagPill}>
-            <MaterialCommunityIcons name="auto-fix" size={15} color={COLORS.tertiary} />
-            <Text style={styles.sparkleTagText}>KalaSetu AI Assistant</Text>
+            <MaterialCommunityIcons name="check-circle-outline" size={15} color={COLORS.tertiary} />
+            <Text style={styles.sparkleTagText}>Media capture complete</Text>
           </View>
         </View>
 
         {/* Editorial Calming Header */}
         <View style={styles.calmHeaderWrap}>
-          <Text style={styles.calmTitle}>Understanding your craft...</Text>
+          <Text style={styles.calmTitle}>Your media is ready</Text>
           <Text style={styles.calmSubtitle}>
-            We're turning your photo and voice into a product listing.
+            Your photos and voice recording are ready for the product draft flow.
           </Text>
           <Text style={styles.calmSubtitleMarathi}>
-            तुमचा फोटो आणि आवाज जोडून उत्पादन माहिती तयार करत आहोत.
+            AI listing generation is not connected yet. Your media stays on this device.
           </Text>
         </View>
 
-        {/* Friendly Step Timeline Card */}
+        {/* Media status */}
         <View style={styles.timelineCard}>
-          {/* Step 1: Voice Understood (Complete) */}
           <View style={styles.timelineItem}>
             <View style={styles.checkCircle}>
               <MaterialCommunityIcons name="check" size={20} color={COLORS.secondary} />
             </View>
             <View style={styles.timelineItemContent}>
-              <Text style={styles.timelineTitle}>Understanding your voice</Text>
-              <Text style={styles.timelineSubtitle}>Regional dialect recorded clearly</Text>
+              <Text style={styles.timelineTitle}>Product photos selected</Text>
+              <Text style={styles.timelineSubtitle}>{photos.length} local photo(s) ready</Text>
             </View>
           </View>
 
           <View style={styles.connectorLineComplete} />
 
-          {/* Step 2: Photo Studied (Complete) */}
           <View style={styles.timelineItem}>
             <View style={styles.checkCircle}>
               <MaterialCommunityIcons name="check" size={20} color={COLORS.secondary} />
             </View>
             <View style={styles.timelineItemContent}>
-              <Text style={styles.timelineTitle}>Looking at your product photo</Text>
-              <Text style={styles.timelineSubtitle}>Lighting &amp; weave details captured</Text>
-            </View>
-          </View>
-
-          <View style={styles.connectorLineComplete} />
-
-          {/* Step 3: Material & Technique (Complete) */}
-          <View style={styles.timelineItem}>
-            <View style={styles.checkCircle}>
-              <MaterialCommunityIcons name="check" size={20} color={COLORS.secondary} />
-            </View>
-            <View style={styles.timelineItemContent}>
-              <Text style={styles.timelineTitle}>Identifying materials &amp; technique</Text>
-              <Text style={styles.timelineSubtitle}>Natural bamboo reed weave verified</Text>
-            </View>
-          </View>
-
-          <View style={styles.connectorLineActive} />
-
-          {/* Step 4: Active Pulse Step (Creating details) */}
-          <View style={styles.timelineItem}>
-            {currentStep >= 5 ? (
-              <View style={styles.checkCircle}>
-                <MaterialCommunityIcons name="check" size={20} color={COLORS.secondary} />
-              </View>
-            ) : (
-              <View style={styles.activeSpinnerWrap}>
-                <Animated.View
-                  style={[
-                    styles.spinnerCircle,
-                    { transform: [{ rotate: spinInterpolation }] },
-                  ]}
-                >
-                  <MaterialCommunityIcons name="loading" size={22} color="#FFFFFF" />
-                </Animated.View>
-              </View>
-            )}
-            <View style={styles.timelineItemContent}>
-              <Text style={[styles.timelineTitle, currentStep < 5 && styles.textPrimaryActive]}>
-                Creating your product details
-              </Text>
+              <Text style={styles.timelineTitle}>Voice story recorded</Text>
               <Text style={styles.timelineSubtitle}>
-                {currentStep >= 5
-                  ? 'Description & handmade tags ready'
-                  : 'Writing description & handmade tags...'}
+                {recording ? `${formatDuration(recording.durationSeconds)} • ${recording.mimeType}` : ''}
               </Text>
             </View>
           </View>
 
-          <View style={currentStep >= 5 ? styles.connectorLineComplete : styles.connectorLineUpcoming} />
+          <View style={styles.connectorLineUpcoming} />
 
-          {/* Step 5: Upcoming Step (Price suggestion) */}
-          <View style={[styles.timelineItem, currentStep < 5 && styles.opacityFaded]}>
-            {currentStep >= 5 ? (
-              <View style={styles.checkCircle}>
-                <MaterialCommunityIcons name="check" size={20} color={COLORS.secondary} />
-              </View>
-            ) : (
-              <View style={styles.upcomingCircle}>
-                <MaterialCommunityIcons name="checkbox-blank-circle-outline" size={18} color="#8A726A" />
-              </View>
-            )}
+          <View style={styles.timelineItem}>
+            <View style={styles.upcomingCircle}>
+              <MaterialCommunityIcons name="checkbox-blank-circle-outline" size={18} color="#8A726A" />
+            </View>
             <View style={styles.timelineItemContent}>
-              <Text style={styles.timelineTitle}>Suggesting a fair price</Text>
-              <Text style={styles.timelineSubtitle}>Balancing your time, material &amp; craft</Text>
+              <Text style={styles.timelineTitle}>AI listing generation</Text>
+              <Text style={styles.timelineSubtitle}>Not connected yet</Text>
             </View>
           </View>
         </View>
@@ -246,40 +152,30 @@ export default function AiProcessingScreen() {
             <MaterialCommunityIcons name="leaf" size={20} color={COLORS.tertiary} />
           </View>
           <View style={styles.reassuranceTextWrap}>
-            <Text style={styles.reassuranceTitle}>This may take a moment.</Text>
+            <Text style={styles.reassuranceTitle}>No upload has happened.</Text>
             <Text style={styles.reassuranceDesc}>
-              Your craft story is being preserved with care. Take a slow breath while we weave together your handmade showcase.
+              Review is a prototype. Media remains local and will need to be saved with the product later.
             </Text>
           </View>
         </View>
 
-        {/* Voice Assist Readout Button */}
-        <Pressable
-          style={({ pressed }) => [
-            styles.voiceAssistBtn,
-            statusPlaying && styles.voiceAssistBtnActive,
-            pressed && styles.pressedState,
-          ]}
-          onPress={handlePlayStatus}
-        >
-          <MaterialCommunityIcons
-            name={statusPlaying ? 'waveform' : 'volume-high'}
-            size={20}
-            color={COLORS.primary}
-          />
-          <Text style={styles.voiceAssistText}>
-            {statusPlaying
-              ? 'आवाजात ऐकत आहे (Playing)...'
-              : 'Listen to status in your language'}
+        {!!mediaError && (
+          <Text accessibilityRole="alert" style={styles.mediaErrorText}>
+            {mediaError}
           </Text>
-        </Pressable>
+        )}
 
-        {/* Manual Proceed Button */}
         <Pressable
-          style={({ pressed }) => [styles.manualProceedBtn, pressed && styles.pressedScale]}
+          accessibilityRole="button"
+          disabled={!!mediaError || !recording}
+          style={({ pressed }) => [
+            styles.manualProceedBtn,
+            pressed && styles.pressedScale,
+            (!!mediaError || !recording) && styles.disabledButton,
+          ]}
           onPress={handleManualProceed}
         >
-          <Text style={styles.manualProceedText}>View Generated Listing (तपासणी करा)</Text>
+          <Text style={styles.manualProceedText}>Continue to review prototype</Text>
           <MaterialCommunityIcons name="arrow-right" size={20} color="#FFFFFF" />
         </Pressable>
       </ScrollView>
@@ -563,6 +459,17 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  mediaErrorText: {
+    width: '100%',
+    color: COLORS.error,
+    backgroundColor: '#FFF1EA',
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 13,
+  },
+  disabledButton: {
+    opacity: 0.5,
   },
   pressedScale: {
     transform: [{ scale: 0.98 }],

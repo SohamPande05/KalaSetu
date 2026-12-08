@@ -2,11 +2,11 @@
 
 ## 1. High-Level Architecture Overview
 
-KalaSetu follows a modern, decoupled architecture centered around a React Native mobile application (Expo SDK 54) and a high-performance **Pure FastAPI** backend running on Python 3.11+.
+KalaSetu follows a modern, decoupled architecture centered around a React Native application (Expo SDK 57) and a high-performance **Pure FastAPI** backend running on Python 3.11+.
 
 ```mermaid
 graph TD
-    Client[Mobile & Web Client<br>React Native + Expo SDK 54]
+    Client[Mobile & Web Client<br>React Native + Expo SDK 57]
     
     subgraph FastAPI Application Layer
         Uvicorn[Uvicorn ASGI Server]
@@ -23,7 +23,7 @@ graph TD
     end
     
     subgraph External Cloud Services
-        MediaStorage[AWS S3 / Cloudinary<br>Image & Audio CDN]
+        MediaStorage[Supabase Storage<br>Private Product Media Buckets]
         PaymentGW[Razorpay Route<br>UPI & Escrow Payouts]
         Logistics[Shiprocket API<br>Pickup & Tracking]
         Sarvam[Sarvam AI<br>Saaras ASR & Mayura Translation]
@@ -58,7 +58,7 @@ graph TD
 
 ## 2. Frontend Architecture (React Native & Expo)
 
-The frontend is built with React Native and Expo SDK 54, utilizing Expo Router for file-based navigation across two primary marketplace personas:
+The frontend is built with React Native and Expo SDK 57, utilizing Expo Router for file-based navigation across two primary marketplace personas:
 
 ### 2.1 Component & Route Hierarchy
 
@@ -91,11 +91,11 @@ graph TD
 ### 2.2 State Management Architecture
 1. **Server State (TanStack Query):** Manages asynchronous data fetching, caching, deduplication, and optimistic background updates from the FastAPI backend.
 2. **Shared Client State (Zustand):** Manages global synchronous state such as user authentication tokens, active role (artisan vs. buyer), and selected language.
-3. **Local UI State (React `useState`):** Manages component-specific state like modal sheets, camera flashes, and audio recorder toggles.
+3. **Local UI State (React `useState`):** Manages component-specific state such as capture permissions, selected media, recording, and review controls.
 
 ### 2.3 Form & Input Architecture
-- **Voice-First Input:** `expo-av` captures native regional audio recordings with real-time waveform visualizers.
-- **Image Capture & Caching:** `expo-image` provides memory and disk caching with blurhash placeholders to eliminate scrolling lag.
+- **Voice-First Input:** `expo-audio` records a product voice story with playback and retake. Product audio is private and retained with the product after save; raw recordings are not uploaded by the current Expo flow.
+- **Image Capture & Caching:** `expo-image-picker` captures/selects product photos; `expo-image` previews them. The current flow holds media locally and has not connected Storage uploads.
 
 ---
 
@@ -150,5 +150,5 @@ KalaSetu utilizes a custom asynchronous Python backend built with **FastAPI** to
 ## 6. Offline & Low-Connectivity Strategy
 
 - **TanStack Query Caching:** Cached API responses allow instant screen rendering even on 2G/3G networks.
-- **Audio & Draft Persistence:** Audio recordings and draft product listings are buffered in `AsyncStorage` if network disconnects during capture and retried automatically.
+- **Product Media Lifecycle:** Current captures remain in local app/browser cache and are not uploaded or persisted across devices. Upload retry and abandoned-media cleanup are not implemented; add them with product saving.
 - **Image Disk Caching:** `expo-image` caches decoded bitmaps to disk, ensuring smooth catalog browsing in offline or weak-signal areas.

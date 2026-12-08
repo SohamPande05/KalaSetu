@@ -32,10 +32,11 @@ RLS is the core defense mechanism. All tables default to `ENABLE ROW LEVEL SECUR
 -   **Rule:** Phone numbers must NOT be publicly exposed in the app unless the artisan explicitly opts-in to display it on their Craft Passport for direct WhatsApp contact.
 -   Customer phone numbers are never exposed to artisans (inquiries happen via in-app UI or masked routing).
 
-### 3.2 Image Security
--   Images are stored in Supabase Storage.
--   Buckets are marked as **Public** (read-only for the world).
--   Uploads are restricted via Storage RLS: `auth.role() = 'authenticated'`.
+### 3.2 Product Media Security
+-   The proposed product image and audio buckets are private; the Step 4 patch does not change existing buckets.
+-   Storage policies scope object reads and writes to the authenticated owner UUID in the first path segment. A restrictive owner guard also constrains permissive policies already present on `storage.objects`.
+-   Product audio is retained in the private bucket and referenced by `products.voice_story_path`, not a public URL. Public product-image delivery needs a separate reviewed design.
+-   The patch has not been applied, and the app does not upload media yet. Verify live bucket settings and all existing Storage policies before deployment.
 
 ## 4. API & Application Security
 

@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -8,15 +9,28 @@ import {
   SafeAreaView,
   Platform,
   StatusBar,
-  Animated,
-  Easing,
-  Alert,
 } from 'react-native';
 import { Image } from 'expo-image';
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
+import { File } from 'expo-file-system';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import { DetailHeader } from '@/components/ui';
+import {
+  MAX_PRODUCT_AUDIO_BYTES,
+  MAX_PRODUCT_AUDIO_SECONDS,
+  parseProductPhotos,
+  type ProductRecordingAsset,
+} from '@/lib/product-media';
 
 const GUIDED_PROMPTS = [
   {
@@ -41,105 +55,181 @@ const GUIDED_PROMPTS = [
 
 export default function VoiceRecordScreen() {
   const router = useRouter();
-
-  // Recording State
-  const [isRecording, setIsRecording] = useState(true);
-  const [seconds, setSeconds] = useState(14);
+  const { photos: photosParam } = useLocalSearchParams<{ photos?: string | string[] }>();
+  const { photos, error: photosError } = parseProductPhotos(photosParam);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder, 250);
   const [currentLanguage, setCurrentLanguage] = useState('मराठी (Marathi)');
-  const [audioPromptPlaying, setAudioPromptPlaying] = useState<number | null>(null);
+  const [recordingUri, setRecordingUri] = useState<string | null>(null);
+  const [recordingFileSize, setRecordingFileSize] = useState(0);
+  const [recordingDurationSeconds, setRecordingDurationSeconds] = useState(0);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const isStopping = useRef(false);
+  const audioPlayer = useAudioPlayer(recordingUri);
+  const audioPlayerStatus = useAudioPlayerStatus(audioPlayer);
 
-  // Animations
-  const pulseRing1 = useRef(new Animated.Value(1)).current;
-  const pulseRing2 = useRef(new Animated.Value(1)).current;
-
-  // 9 Waveform Bars
-  const barHeights = useRef(
-    Array.from({ length: 9 }, () => new Animated.Value(0.3))
-  ).current;
-
-  useEffect(() => {
-    let timer: any;
-    if (isRecording) {
-      timer = setInterval(() => {
-        setSeconds((prev) => prev + 1);
-      }, 1000);
-
-      // Pulse ring animation
-      Animated.loop(
-        Animated.parallel([
-          Animated.sequence([
-            Animated.timing(pulseRing1, {
-              toValue: 1.45,
-              duration: 1000,
-              easing: Easing.out(Easing.ease),
-              useNativeDriver: true,
-            }),
-            Animated.timing(pulseRing1, {
-              toValue: 1,
-              duration: 1000,
-              easing: Easing.in(Easing.ease),
-              useNativeDriver: true,
-            }),
-          ]),
-          Animated.sequence([
-            Animated.timing(pulseRing2, {
-              toValue: 1.7,
-              duration: 1200,
-              easing: Easing.out(Easing.ease),
-              useNativeDriver: true,
-            }),
-            Animated.timing(pulseRing2, {
-              toValue: 1,
-              duration: 1200,
-              easing: Easing.in(Easing.ease),
-              useNativeDriver: true,
-            }),
-          ]),
-        ])
-      ).start();
-
-      // Audio waveform bar animations
-      const barAnimations = barHeights.map((anim, i) => {
-        return Animated.loop(
-          Animated.sequence([
-            Animated.timing(anim, {
-              toValue: 0.9 + Math.random() * 0.1,
-              duration: 250 + (i % 3) * 90,
-              useNativeDriver: false,
-            }),
-            Animated.timing(anim, {
-              toValue: 0.2 + Math.random() * 0.15,
-              duration: 250 + (i % 3) * 90,
-              useNativeDriver: false,
-            }),
-          ])
-        );
-      });
-      Animated.parallel(barAnimations).start();
-    } else {
-      pulseRing1.setValue(1);
-      pulseRing2.setValue(1);
-      barHeights.forEach((anim) => anim.setValue(0.25));
+  const discardLocalRecording = (uri: string) => {
+    if (uri.startsWith('blob:')) {
+      URL.revokeObjectURL(uri);
+      return;
     }
 
-    return () => {
-      if (timer) clearInterval(timer);
-    };
-  }, [isRecording]);
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  };
 
-  const toggleRecording = () => {
-    setIsRecording((prev) => !prev);
+  const startRecording = async () => {
+    setErrorMessage('');
+    setIsPreparing(true);
+    try {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        setErrorMessage('Allow microphone access to record your product story.');
+        return;
+      }
+
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await audioRecorder.prepareToRecordAsync(RecordingPresets.HIGH_QUALITY);
+      audioRecorder.record();
+      setRecordingUri(null);
+      setRecordingFileSize(0);
+      setRecordingDurationSeconds(0);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Could not start the audio recording.'
+      );
+    } finally {
+      setIsPreparing(false);
+    }
+  };
+
+  const stopRecording = useCallback(async () => {
+    if (isStopping.current) return;
+    isStopping.current = true;
+    setErrorMessage('');
+    try {
+      await audioRecorder.stop();
+      const uri = audioRecorder.uri;
+      if (!uri) {
+        setErrorMessage('The recording could not be saved. Please record it again.');
+        return;
+      }
+      const durationSeconds = Math.ceil(recorderState.durationMillis / 1000);
+      if (durationSeconds <= 0) {
+        discardLocalRecording(uri);
+        setErrorMessage('Record at least one second of audio before continuing.');
+        return;
+      }
+
+      const fileSize =
+        Platform.OS === 'web'
+          ? await fetch(uri).then(async (response) => {
+              if (!response.ok) throw new Error('Could not read the recorded audio.');
+              return (await response.blob()).size;
+            })
+          : new File(uri).size;
+      if (fileSize === null || fileSize <= 0) {
+        discardLocalRecording(uri);
+        setErrorMessage('Could not read the recording size. Please record it again.');
+        return;
+      }
+      if (fileSize > MAX_PRODUCT_AUDIO_BYTES) {
+        discardLocalRecording(uri);
+        setErrorMessage('The recording exceeds the 10 MB limit. Please record a shorter clip.');
+        return;
+      }
+
+      setRecordingUri(uri);
+      setRecordingFileSize(fileSize);
+      setRecordingDurationSeconds(
+        Math.min(MAX_PRODUCT_AUDIO_SECONDS, durationSeconds)
+      );
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Could not finish the audio recording.'
+      );
+    } finally {
+      isStopping.current = false;
+    }
+  }, [audioRecorder, recorderState.durationMillis]);
+
+  useEffect(() => {
+    if (
+      recorderState.isRecording &&
+      recorderState.durationMillis >= MAX_PRODUCT_AUDIO_SECONDS * 1000
+    ) {
+      const timeout = setTimeout(() => void stopRecording(), 0);
+      return () => clearTimeout(timeout);
+    }
+  }, [recorderState.durationMillis, recorderState.isRecording, stopRecording]);
+
+  const handleRetake = async () => {
+    if (recordingUri) {
+      try {
+        audioPlayer.pause();
+        discardLocalRecording(recordingUri);
+      } catch (error) {
+        setErrorMessage(
+          error instanceof Error ? error.message : 'Could not remove the previous recording.'
+        );
+        return;
+      }
+    }
+    setRecordingUri(null);
+    setRecordingFileSize(0);
+    setRecordingDurationSeconds(0);
+    await startRecording();
+  };
+
+  const handleTogglePlayback = async () => {
+    setErrorMessage('');
+    try {
+      if (audioPlayerStatus.playing) {
+        audioPlayer.pause();
+      } else {
+        if (audioPlayerStatus.didJustFinish) await audioPlayer.seekTo(0);
+        audioPlayer.play();
+      }
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Could not play the recorded audio.'
+      );
+    }
+  };
+
+  const handleBack = async () => {
+    try {
+      if (recorderState.isRecording) await audioRecorder.stop();
+      audioPlayer.pause();
+      const uri = recordingUri || audioRecorder.uri;
+      if (uri) discardLocalRecording(uri);
+      router.back();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Could not discard the recording.');
+    }
   };
 
   const handleUseRecording = () => {
-    router.push('/products/ai-processing' as any);
-  };
+    if (!recordingUri || !photos.length || photosError) {
+      setErrorMessage(photosError || 'Record and review your product story before continuing.');
+      return;
+    }
 
-  const handlePromptListen = (id: number) => {
-    setAudioPromptPlaying(id);
-    setTimeout(() => {
-      setAudioPromptPlaying(null);
-    }, 2000);
+    const recording: ProductRecordingAsset = {
+      uri: recordingUri,
+      mimeType: Platform.OS === 'web' ? 'audio/webm' : 'audio/mp4',
+      durationSeconds: recordingDurationSeconds,
+      fileSize: recordingFileSize,
+    };
+    router.push({
+      pathname: '/products/ai-processing',
+      params: {
+        photos: JSON.stringify(photos),
+        recording: JSON.stringify(recording),
+      },
+    } as any);
   };
 
   const formatTimer = (sec: number) => {
@@ -157,7 +247,7 @@ export default function VoiceRecordScreen() {
         title="Add Craft Product"
         subtitle="पायरी २: उत्पादनाचे वर्णन बोला"
         leftIconName="arrow-left"
-        onLeftPress={() => router.back()}
+        onLeftPress={() => void handleBack()}
         rightAction={
           <View style={styles.headerMicIndicator}>
             <MaterialCommunityIcons name="microphone" size={18} color={COLORS.primary} />
@@ -187,7 +277,7 @@ export default function VoiceRecordScreen() {
 
             <View style={styles.liveAssistantBadge}>
               <View style={styles.livePingDot} />
-              <Text style={styles.liveBadgeText}>Live Assistant</Text>
+              <Text style={styles.liveBadgeText}>Voice story capture</Text>
             </View>
           </View>
 
@@ -208,30 +298,35 @@ export default function VoiceRecordScreen() {
             <View
               style={[
                 styles.pulsingRedDot,
-                { backgroundColor: isRecording ? COLORS.error : '#8A726A' },
+                {
+                  backgroundColor: recorderState.isRecording ? COLORS.error : '#8A726A',
+                },
               ]}
             />
-            <Text style={[styles.statusText, { color: isRecording ? COLORS.error : COLORS.textSecondary }]}>
-              {isRecording ? 'Listening... / ऐकत आहे...' : 'Paused / थांबवले आहे'}
+            <Text
+              style={[
+                styles.statusText,
+                {
+                  color: recorderState.isRecording
+                    ? COLORS.error
+                    : COLORS.textSecondary,
+                },
+              ]}
+            >
+              {recorderState.isRecording
+                ? 'Recording... / रेकॉर्ड होत आहे...'
+                : recordingUri
+                  ? 'Recording ready to review'
+                  : 'Ready when you are'}
             </Text>
           </View>
 
           {/* Central Terracotta Mic with Soundwave Radiance */}
           <View style={styles.micCenterArea}>
-            {isRecording && (
+            {recorderState.isRecording && (
               <>
-                <Animated.View
-                  style={[
-                    styles.soundwaveOuterRing,
-                    { transform: [{ scale: pulseRing2 }], opacity: 0.35 },
-                  ]}
-                />
-                <Animated.View
-                  style={[
-                    styles.soundwaveInnerRing,
-                    { transform: [{ scale: pulseRing1 }], opacity: 0.55 },
-                  ]}
-                />
+                <View style={[styles.soundwaveOuterRing, { opacity: 0.35 }]} />
+                <View style={[styles.soundwaveInnerRing, { opacity: 0.55 }]} />
               </>
             )}
 
@@ -240,68 +335,64 @@ export default function VoiceRecordScreen() {
                 styles.micCoreButton,
                 pressed && styles.pressedScale,
               ]}
-              onPress={toggleRecording}
+              onPress={() =>
+                recorderState.isRecording
+                  ? void stopRecording()
+                  : recordingUri
+                    ? void handleRetake()
+                    : void startRecording()
+              }
+              disabled={isPreparing}
             >
               <MaterialCommunityIcons
-                name={isRecording ? 'microphone' : 'microphone-off'}
+                name={recorderState.isRecording ? 'microphone' : 'microphone-off'}
                 size={42}
                 color="#FFFFFF"
               />
             </Pressable>
           </View>
 
-          {/* Audio Waveform Live Visualizer */}
+          {/* Recording status */}
           <View style={styles.waveformContainer}>
-            {barHeights.map((anim, idx) => {
-              const isGreen = idx % 2 === 0;
-              return (
-                <Animated.View
-                  key={`wave-${idx}`}
-                  style={[
-                    styles.waveBar,
-                    {
-                      backgroundColor: isGreen ? COLORS.secondary : COLORS.primary,
-                      height: anim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [6, 32],
-                      }),
-                    },
-                  ]}
-                />
-              );
-            })}
+            <Text style={styles.timerClarityText}>
+              {recorderState.isRecording ? 'Microphone is recording' : 'Recording is not active'}
+            </Text>
           </View>
 
           {/* Timer & Clarity */}
           <Text style={styles.timerClarityText}>
-            {formatTimer(seconds)} • 100% High Clarity
+            {formatTimer(Math.floor(recorderState.durationMillis / 1000))} • Max 02:00
           </Text>
         </View>
 
-        {/* Real-Time Speech Live Transcription Box */}
+        {!!(photosError || errorMessage) && (
+          <Text accessibilityRole="alert" style={styles.errorText}>
+            {photosError || errorMessage}
+          </Text>
+        )}
+
+        {/* Recording review */}
         <View style={styles.transcriptionCard}>
           <View style={styles.transcriptionHeader}>
             <View style={styles.transcriptionTitleWrap}>
-              <MaterialCommunityIcons name="waveform" size={18} color={COLORS.primary} />
-              <Text style={styles.transcriptionTag}>LIVE TRANSCRIPTION</Text>
-            </View>
-            <View style={styles.autoSavedWrap}>
-              <MaterialCommunityIcons name="check-circle" size={16} color={COLORS.secondary} />
-              <Text style={styles.autoSavedText}>Auto-saved</Text>
+              <MaterialCommunityIcons name="check-circle-outline" size={18} color={COLORS.primary} />
+              <Text style={styles.transcriptionTag}>YOUR PRODUCT STORY</Text>
             </View>
           </View>
 
           <Text style={styles.transcriptionQuote}>
-            “This is a handwoven bamboo basket. I make it by hand using bamboo strips. It takes about two days to complete.”
+            {recordingUri
+              ? `Recording ready (${formatTimer(recordingDurationSeconds)}). Play it back, retake it, or continue.`
+              : 'Your recording stays on this device while you review it. It will be kept with the product after it is saved.'}
           </Text>
 
           <View style={styles.transcriptionFooter}>
-            <Text style={styles.marathiTranscription}>
-              उदा. "हा हाताने विणलेला बांबूचा टोपला आहे..."
-            </Text>
-            <Pressable style={styles.speechSpeakerBtn}>
-              <MaterialCommunityIcons name="volume-high" size={20} color={COLORS.textSecondary} />
-            </Pressable>
+            <Text style={styles.marathiTranscription}>Maximum 2 minutes • 10 MB</Text>
+            {!!recordingUri && (
+              <Text style={styles.marathiTranscription}>
+                {(recordingFileSize / (1024 * 1024)).toFixed(1)} MB
+              </Text>
+            )}
           </View>
         </View>
 
@@ -309,7 +400,7 @@ export default function VoiceRecordScreen() {
         <View style={styles.promptsSection}>
           <View style={styles.promptsHeader}>
             <Text style={styles.promptsTitle}>Tell us what you made</Text>
-            <Text style={styles.promptsSubtitle}>Tap to hear ideas</Text>
+            <Text style={styles.promptsSubtitle}>Ideas you can mention</Text>
           </View>
 
           <View style={styles.promptsList}>
@@ -329,23 +420,7 @@ export default function VoiceRecordScreen() {
                   </View>
                 </View>
 
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.listenPromptBtn,
-                    audioPromptPlaying === prompt.id && styles.listenPromptBtnActive,
-                    pressed && styles.pressedState,
-                  ]}
-                  onPress={() => handlePromptListen(prompt.id)}
-                >
-                  <MaterialCommunityIcons
-                    name={audioPromptPlaying === prompt.id ? 'volume-high' : 'volume-medium'}
-                    size={18}
-                    color={COLORS.primary}
-                  />
-                  <Text style={styles.listenPromptText}>
-                    {audioPromptPlaying === prompt.id ? 'Playing...' : 'Listen'}
-                  </Text>
-                </Pressable>
+                <MaterialCommunityIcons name="lightbulb-outline" size={18} color={COLORS.primary} />
               </View>
             ))}
           </View>
@@ -353,16 +428,21 @@ export default function VoiceRecordScreen() {
 
         {/* Product Preview Media Pill */}
         <View style={styles.productPreviewPill}>
-          <Image
-            source={{
-              uri: 'https://images.unsplash.com/photo-1594736797933-d0e501ba2fe8?q=80&w=300&auto=format&fit=crop',
-            }}
-            style={styles.previewThumb}
-          />
+          {photos[0] ? (
+            <Image source={{ uri: photos[0].uri }} style={styles.previewThumb} />
+          ) : (
+            <View style={styles.previewThumbPlaceholder}>
+              <MaterialCommunityIcons name="image-off-outline" size={20} color={COLORS.textMuted} />
+            </View>
+          )}
           <View style={styles.previewMeta}>
-            <Text style={styles.previewReadyTag}>Ready for product matching</Text>
-            <Text style={styles.previewCraftName}>Bamboo Weaver Story #04</Text>
-            <Text style={styles.previewCapturedTag}>Photo captured today</Text>
+            <Text style={styles.previewReadyTag}>
+              {photos.length} product photo{photos.length === 1 ? '' : 's'} selected
+            </Text>
+            <Text numberOfLines={1} style={styles.previewCraftName}>
+              {photos[0]?.fileName || 'Product photos'}
+            </Text>
+            <Text style={styles.previewCapturedTag}>Media stays on this device until saved</Text>
           </View>
           <View style={styles.previewSparkleIcon}>
             <MaterialCommunityIcons name="auto-fix" size={20} color={COLORS.secondary} />
@@ -373,40 +453,81 @@ export default function VoiceRecordScreen() {
         <View style={styles.actionsSection}>
           {/* Primary Stop / Complete Button */}
           <Pressable
-            style={({ pressed }) => [styles.stopRecordBtn, pressed && styles.pressedScale]}
-            onPress={toggleRecording}
+            accessibilityRole="button"
+            disabled={isPreparing}
+            style={({ pressed }) => [
+              styles.stopRecordBtn,
+              pressed && styles.pressedScale,
+              isPreparing && styles.disabledButton,
+            ]}
+            onPress={() =>
+              recorderState.isRecording
+                ? void stopRecording()
+                : recordingUri
+                  ? void handleRetake()
+                  : void startRecording()
+            }
           >
-            <MaterialCommunityIcons
-              name={isRecording ? 'stop-circle' : 'play-circle'}
-              size={24}
-              color="#FFFFFF"
-            />
-            <Text style={styles.stopRecordBtnText}>
-              {isRecording ? 'Stop Recording (थांबवा)' : 'Resume Recording (सुरू करा)'}
-            </Text>
+            {isPreparing ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <>
+                <MaterialCommunityIcons
+                  name={recorderState.isRecording ? 'stop-circle' : 'microphone'}
+                  size={24}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.stopRecordBtnText}>
+                  {recorderState.isRecording
+                    ? 'Stop Recording (थांबवा)'
+                    : recordingUri
+                      ? 'Record Again'
+                      : 'Start Recording'}
+                </Text>
+              </>
+            )}
           </Pressable>
 
-          {/* Secondary Action Grid */}
-          <View style={styles.secondaryActionGrid}>
-            <Pressable
-              style={({ pressed }) => [styles.recordAgainBtn, pressed && styles.pressedState]}
-              onPress={() => {
-                setSeconds(0);
-                setIsRecording(true);
-              }}
-            >
-              <MaterialCommunityIcons name="replay" size={20} color={COLORS.textSecondary} />
-              <Text style={styles.recordAgainText}>Record Again</Text>
-            </Pressable>
+          {!!recordingUri && (
+            <View style={styles.secondaryActionGrid}>
+              <Pressable
+                style={({ pressed }) => [styles.useRecordBtn, pressed && styles.pressedScale]}
+                onPress={() => void handleTogglePlayback()}
+              >
+                <MaterialCommunityIcons
+                  name={audioPlayerStatus.playing ? 'pause' : 'play'}
+                  size={20}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.useRecordText}>
+                  {audioPlayerStatus.playing ? 'Pause' : 'Play recording'}
+                </Text>
+              </Pressable>
 
-            <Pressable
-              style={({ pressed }) => [styles.useRecordBtn, pressed && styles.pressedScale]}
-              onPress={handleUseRecording}
-            >
-              <MaterialCommunityIcons name="check" size={20} color="#FFFFFF" />
-              <Text style={styles.useRecordText}>Use Recording</Text>
-            </Pressable>
-          </View>
+              <Pressable
+                style={({ pressed }) => [styles.recordAgainBtn, pressed && styles.pressedState]}
+                onPress={() => void handleRetake()}
+              >
+                <MaterialCommunityIcons name="replay" size={20} color={COLORS.textSecondary} />
+                <Text style={styles.recordAgainText}>Retake</Text>
+              </Pressable>
+            </View>
+          )}
+
+          <Pressable
+            accessibilityRole="button"
+            disabled={!recordingUri || !!photosError || isPreparing || recorderState.isRecording}
+            style={({ pressed }) => [
+              styles.continueButton,
+              pressed && styles.pressedScale,
+              (!recordingUri || !!photosError || isPreparing || recorderState.isRecording) &&
+                styles.disabledButton,
+            ]}
+            onPress={handleUseRecording}
+          >
+            <MaterialCommunityIcons name="check" size={20} color="#FFFFFF" />
+            <Text style={styles.useRecordText}>Use Recording</Text>
+          </Pressable>
 
           {/* Human-First Reassurance */}
           <View style={styles.reassuranceRow}>
@@ -764,6 +885,14 @@ const styles = StyleSheet.create({
     height: 58,
     borderRadius: 12,
   },
+  previewThumbPlaceholder: {
+    width: 58,
+    height: 58,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFEADF',
+  },
   previewMeta: {
     flex: 1,
   },
@@ -807,6 +936,26 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 12,
     elevation: 4,
+  },
+  continueButton: {
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: COLORS.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  disabledButton: {
+    opacity: 0.5,
+  },
+  errorText: {
+    color: COLORS.error,
+    fontSize: 13,
+    lineHeight: 18,
+    backgroundColor: '#FFF1EA',
+    borderRadius: 12,
+    padding: 12,
   },
   stopRecordBtnText: {
     color: '#FFFFFF',

@@ -32,6 +32,21 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 120
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "KalaSetu uses selected photos to create your craft listing.",
+          "cameraPermission": "KalaSetu uses the camera to photograph your craft.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "KalaSetu uses the microphone to record your product story.",
+          "enableBackgroundRecording": false
+        }
       ]
     ],
     "experiments": {
