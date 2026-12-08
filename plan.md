@@ -73,6 +73,8 @@ Build KalaSetu's artisan digitalization and market-linkage workflow around the e
 
 ### 3. Profile and artisan onboarding
 
+**Implementation status:** App-side sign-up and artisan onboarding are implemented, and the SQL Editor patch is prepared. This step remains pending until the patch is reviewed/applied in Supabase and live registration/RLS behavior is verified.
+
 **Work**
 
 - Install the selected `auth.users` insert trigger through a reviewed SQL Editor patch, creating a profile tied to the new user's UUID.

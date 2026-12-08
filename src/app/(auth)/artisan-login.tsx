@@ -12,7 +12,7 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import HeroCardStack from '@/components/hero-card-stack';
-import EmailPasswordSignIn from '@/components/email-password-sign-in';
+import EmailPasswordAuthForm from '@/components/email-password-auth-form';
 
 import { Colors as COLORS } from '@/constants/colors';
 
@@ -68,10 +68,12 @@ export default function ArtisanLoginScreen() {
         <HeroCardStack />
 
         <View style={styles.loginCard}>
-          <Text style={styles.cardTitle}>Sign in to continue</Text>
-          <EmailPasswordSignIn
+          <Text style={styles.cardTitle}>Continue with email</Text>
+          <EmailPasswordAuthForm
             expectedRole="artisan"
-            onSignedIn={() => router.replace('/home')}
+            onSignedIn={({ needsArtisanSetup }) =>
+              router.replace(needsArtisanSetup ? '/artisan-registration' : '/home')
+            }
           />
         </View>
 
@@ -88,7 +90,7 @@ export default function ArtisanLoginScreen() {
 
         <View style={styles.footer}>
           <Text style={styles.footerText}>
-            Artisan account creation will be available after profile setup is connected.
+            Confirm your email if Supabase asks before your first sign-in.
           </Text>
           <View style={styles.languageContainer}>
             <Text style={styles.languageLabel}>Language:</Text>

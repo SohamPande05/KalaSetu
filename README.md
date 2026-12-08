@@ -70,12 +70,12 @@ KalaSetu uses a warm, handcrafted visual identity inspired by Indian craft tradi
 - **Artisan Profile (`profile.tsx`):** Craft passport, verification badges, story, and settings.
 
 ### 🔐 Authentication Flow
-- **Artisan & Customer Login:** Email/password sign-in using Supabase Auth. Until profile-trigger setup is complete, accounts must already exist in Supabase Auth and have a matching `public.profiles` row.
-- **Account creation:** Deferred until the profile trigger and onboarding are connected. Google and phone OTP are also deferred.
-- **Artisan Registration:** Multi-step accessible registration UI; database persistence is not connected yet.
+- **Artisan & Customer Login:** Email/password sign-in and account creation using Supabase Auth. Registration creates only customer or artisan accounts; Google and phone OTP are deferred.
+- **Profile trigger setup:** Before enabling account creation, review and run [`step-3-profile-onboarding.sql`](./supabase/sql-editor/step-3-profile-onboarding.sql) in the Supabase SQL Editor. It creates profiles for new Auth users, backfills missing profiles, and installs the related role/RLS protections. The patch has not been applied to the live project by this repository change. Sign-up stays hidden until `EXPO_PUBLIC_ENABLE_SIGN_UP=true` is set in the app environment after the SQL succeeds.
+- **Artisan Registration:** After sign-in, artisans without an artisan row are sent to onboarding. The form reads name/phone from `public.profiles`, loads craft categories and regions, and creates the user's `public.artisans` row. Ensure both lookup tables contain data before testing.
 - **Passport Creation:** Animated handcrafted loading sequence.
 
-The Expo app reads `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the repository-root `.env` file. Use only the publishable key in the app; never put a Supabase secret/service-role key there. Native sessions currently use AsyncStorage, which is not encrypted at rest; replace it with secure storage before production.
+The Expo app reads `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the repository-root `.env` file. Set `EXPO_PUBLIC_ENABLE_SIGN_UP=true` only after applying the Step 3 SQL patch. Use only the publishable key in the app; never put a Supabase secret/service-role key there. Native sessions currently use AsyncStorage, which is not encrypted at rest; replace it with secure storage before production.
 
 ---
 
@@ -113,10 +113,10 @@ KalaSetu Home
      │          │
      │          ├── Sign in with email/password
      │          │
-     │          └── Account creation (after profile-trigger setup)
+     │          └── Create account with email/password (after applying the SQL patch)
      │                     │
      │                     ▼
-     │              Artisan Registration (not yet connected to persistence)
+     │              Artisan Registration (creates the artisan row)
      │                     │
      │                     ▼
      │              Artisan Portal (Home · Products · Orders · Inquiries · Profile)

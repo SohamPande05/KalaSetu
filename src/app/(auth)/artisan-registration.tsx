@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -16,25 +17,134 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 
-import { Colors as COLORS, CRAFT_CATEGORIES, EXPERIENCE_OPTIONS, INDIAN_STATES } from '@/constants';
+import { Colors as COLORS } from '@/constants/colors';
+import { supabase } from '@/lib/supabase';
 
-const CRAFT_OPTIONS = CRAFT_CATEGORIES;
-const STATE_OPTIONS = INDIAN_STATES;
+type ProfileDetails = {
+  fullName: string | null;
+  phoneNumber: string | null;
+};
+
+type CraftCategory = {
+  id: string;
+  name_en: string;
+};
+
+type Region = {
+  id: string;
+  state_name: string;
+  district_name: string | null;
+};
 
 export default function ArtisanRegistrationScreen() {
   const router = useRouter();
-
-  // Form State
-  const [fullName, setFullName] = useState('');
-  const [mobileNumber, setMobileNumber] = useState('');
-  const [craftType, setCraftType] = useState('');
+  const [profile, setProfile] = useState<ProfileDetails | null>(null);
+  const [craftCategories, setCraftCategories] = useState<CraftCategory[]>([]);
+  const [regions, setRegions] = useState<Region[]>([]);
+  const [craftTypeId, setCraftTypeId] = useState('');
   const [experience, setExperience] = useState('');
-  const [state, setState] = useState('');
-  const [district, setDistrict] = useState('');
+  const [stateName, setStateName] = useState('');
+  const [regionId, setRegionId] = useState('');
   const [craftStory, setCraftStory] = useState('');
+  const [activeDropdown, setActiveDropdown] = useState<'craft' | 'state' | 'district' | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [formError, setFormError] = useState('');
 
-  // Dropdown Modals State
-  const [activeDropdown, setActiveDropdown] = useState<'craft' | 'experience' | 'state' | null>(null);
+  const stateOptions = Array.from(new Set(regions.map((region) => region.state_name))).map(
+    (name) => ({ value: name, label: name })
+  );
+  const districtOptions = regions
+    .filter((region) => region.state_name === stateName)
+    .map((region) => ({
+      value: region.id,
+      label: region.district_name || 'Other district',
+    }));
+  const selectedRegion = regions.find((region) => region.id === regionId);
+  const isReady = !isLoading && !loadError && craftCategories.length > 0 && regions.length > 0;
+
+  const loadOnboarding = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError('');
+
+    try {
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError) {
+        setLoadError(userError.message);
+        return;
+      }
+      if (!userData.user) {
+        router.replace('/artisan-login');
+        return;
+      }
+
+      const { data: profileData, error: profileError } = await supabase
+        .from('profiles')
+        .select('role, full_name, phone_number')
+        .eq('id', userData.user.id)
+        .maybeSingle();
+
+      if (profileError) {
+        setLoadError(profileError.message);
+        return;
+      }
+      if (!profileData || profileData.role !== 'artisan') {
+        router.replace('/artisan-login');
+        return;
+      }
+
+      const { data: existingArtisan, error: artisanError } = await supabase
+        .from('artisans')
+        .select('id')
+        .eq('id', userData.user.id)
+        .maybeSingle();
+
+      if (artisanError) {
+        setLoadError(artisanError.message);
+        return;
+      }
+      if (existingArtisan) {
+        router.replace('/home');
+        return;
+      }
+
+      const [categoriesResult, regionsResult] = await Promise.all([
+        supabase.from('categories').select('id, name_en').order('name_en'),
+        supabase.from('regions').select('id, state_name, district_name').order('state_name').order('district_name'),
+      ]);
+
+      if (categoriesResult.error) {
+        setLoadError(categoriesResult.error.message);
+        return;
+      }
+      if (regionsResult.error) {
+        setLoadError(regionsResult.error.message);
+        return;
+      }
+      if (!categoriesResult.data?.length || !regionsResult.data?.length) {
+        setLoadError('Add craft categories and regions in Supabase, then retry.');
+        return;
+      }
+
+      setProfile({
+        fullName: profileData.full_name,
+        phoneNumber: profileData.phone_number,
+      });
+      setCraftCategories(categoriesResult.data);
+      setRegions(regionsResult.data);
+    } catch (error) {
+      setLoadError(
+        error instanceof Error ? error.message : 'Could not load artisan onboarding data.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [router]);
+
+  useEffect(() => {
+    void loadOnboarding();
+  }, [loadOnboarding]);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -44,13 +154,67 @@ export default function ArtisanRegistrationScreen() {
     }
   };
 
-  const handleCreateProfile = () => {
-    // In a real app, we would validate and submit the data
-    router.replace('/creating-passport');
+  const handleCreateProfile = async () => {
+    setFormError('');
+
+    if (!craftTypeId || !regionId || !/^\d+$/.test(experience)) {
+      setFormError('Choose a craft and location, and enter your years of experience.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError) {
+        setFormError(userError.message);
+        return;
+      }
+      if (!userData.user) {
+        setFormError('Your session expired. Sign in again to continue.');
+        router.replace('/artisan-login');
+        return;
+      }
+
+      const { data: currentProfile, error: profileError } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', userData.user.id)
+        .maybeSingle();
+
+      if (profileError) {
+        setFormError(profileError.message);
+        return;
+      }
+      if (currentProfile?.role !== 'artisan') {
+        setFormError('Only an artisan account can create an artisan profile.');
+        return;
+      }
+
+      const { error: insertError } = await supabase.from('artisans').insert({
+        id: userData.user.id,
+        craft_type_id: craftTypeId,
+        region_id: regionId,
+        experience_years: Number(experience),
+        story: craftStory.trim() || null,
+      });
+
+      if (insertError) {
+        setFormError(insertError.message);
+        return;
+      }
+
+      router.replace('/creating-passport');
+    } catch (error) {
+      setFormError(
+        error instanceof Error ? error.message : 'Could not save your artisan profile.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const renderDropdownModal = (
-    type: 'craft' | 'experience' | 'state',
+    type: 'craft' | 'state' | 'district',
     title: string,
     options: readonly { value: string; label: string }[],
     selectedValue: string,
@@ -184,37 +348,18 @@ export default function ArtisanRegistrationScreen() {
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Full Name <Text style={styles.required}>*</Text></Text>
-                <View style={styles.inputWrapper}>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Enter your full name"
-                    placeholderTextColor={COLORS.textMuted}
-                    value={fullName}
-                    onChangeText={setFullName}
-                  />
-                  <MaterialCommunityIcons name="account-outline" size={18} color={COLORS.textMuted} style={styles.inputIcon} />
-                </View>
+                <Text style={styles.inputLabel}>Full Name</Text>
+                <Text style={styles.accountValue}>{profile?.fullName || 'Not provided'}</Text>
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Mobile Number <Text style={styles.required}>*</Text></Text>
-                <View style={styles.mobileInputWrapper}>
-                  <View style={styles.countryCode}>
-                    <Text style={styles.countryCodeText}>🇮🇳 +91</Text>
-                  </View>
-                  <TextInput
-                    style={[styles.input, styles.mobileInput]}
-                    placeholder="Enter mobile number"
-                    placeholderTextColor={COLORS.textMuted}
-                    keyboardType="phone-pad"
-                    value={mobileNumber}
-                    onChangeText={setMobileNumber}
-                  />
-                </View>
+                <Text style={styles.inputLabel}>Mobile Number</Text>
+                <Text style={styles.accountValue}>
+                  {profile?.phoneNumber ? `+91 ${profile.phoneNumber}` : 'Not provided'}
+                </Text>
                 <View style={styles.helperTextRow}>
                   <MaterialCommunityIcons name="shield-check-outline" size={14} color={COLORS.sage} />
-                  <Text style={styles.helperText}>We'll use this number to keep your account secure via OTP.</Text>
+                  <Text style={styles.helperText}>These details are associated with your account.</Text>
                 </View>
               </View>
             </View>
@@ -230,9 +375,13 @@ export default function ArtisanRegistrationScreen() {
 
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Craft / Art Form <Text style={styles.required}>*</Text></Text>
-                <Pressable style={styles.dropdownButton} onPress={() => setActiveDropdown('craft')}>
-                  <Text style={[styles.dropdownButtonText, !craftType && styles.dropdownPlaceholder]}>
-                    {CRAFT_OPTIONS.find(o => o.value === craftType)?.label || 'Select your craft'}
+                <Pressable
+                  disabled={!isReady}
+                  style={styles.dropdownButton}
+                  onPress={() => setActiveDropdown('craft')}
+                >
+                  <Text style={[styles.dropdownButtonText, !craftTypeId && styles.dropdownPlaceholder]}>
+                    {craftCategories.find((option) => option.id === craftTypeId)?.name_en || 'Select your craft'}
                   </Text>
                   <MaterialCommunityIcons name="chevron-down" size={20} color={COLORS.primary} />
                 </Pressable>
@@ -241,12 +390,16 @@ export default function ArtisanRegistrationScreen() {
 
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Years of Experience <Text style={styles.required}>*</Text></Text>
-                <Pressable style={styles.dropdownButton} onPress={() => setActiveDropdown('experience')}>
-                  <Text style={[styles.dropdownButtonText, !experience && styles.dropdownPlaceholder]}>
-                    {EXPERIENCE_OPTIONS.find(o => o.value === experience)?.label || 'Select experience'}
-                  </Text>
-                  <MaterialCommunityIcons name="chevron-down" size={20} color={COLORS.primary} />
-                </Pressable>
+                <TextInput
+                  accessibilityLabel="Years of experience"
+                  style={styles.input}
+                  placeholder="Enter a whole number"
+                  placeholderTextColor={COLORS.textMuted}
+                  keyboardType="number-pad"
+                  maxLength={3}
+                  value={experience}
+                  onChangeText={(value) => setExperience(value.replace(/\D/g, '').slice(0, 3))}
+                />
               </View>
             </View>
 
@@ -262,22 +415,30 @@ export default function ArtisanRegistrationScreen() {
               <View style={styles.rowInputs}>
                 <View style={[styles.inputGroup, { flex: 1 }]}>
                   <Text style={styles.inputLabel}>State <Text style={styles.required}>*</Text></Text>
-                  <Pressable style={styles.dropdownButton} onPress={() => setActiveDropdown('state')}>
-                    <Text style={[styles.dropdownButtonText, !state && styles.dropdownPlaceholder]}>
-                      {STATE_OPTIONS.find(o => o.value === state)?.label || 'Select state'}
+                  <Pressable
+                    disabled={!isReady}
+                    style={styles.dropdownButton}
+                    onPress={() => setActiveDropdown('state')}
+                  >
+                    <Text style={[styles.dropdownButtonText, !stateName && styles.dropdownPlaceholder]}>
+                      {stateName || 'Select state'}
                     </Text>
                     <MaterialCommunityIcons name="chevron-down" size={20} color={COLORS.primary} />
                   </Pressable>
                 </View>
                 <View style={[styles.inputGroup, { flex: 1 }]}>
                   <Text style={styles.inputLabel}>District / City <Text style={styles.required}>*</Text></Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Enter district"
-                    placeholderTextColor={COLORS.textMuted}
-                    value={district}
-                    onChangeText={setDistrict}
-                  />
+                  <Pressable
+                    accessibilityState={{ disabled: !stateName }}
+                    disabled={!isReady || !stateName}
+                    style={styles.dropdownButton}
+                    onPress={() => setActiveDropdown('district')}
+                  >
+                    <Text style={[styles.dropdownButtonText, !regionId && styles.dropdownPlaceholder]}>
+                      {selectedRegion?.district_name || (regionId ? 'Other district' : 'Select district')}
+                    </Text>
+                    <MaterialCommunityIcons name="chevron-down" size={20} color={COLORS.primary} />
+                  </Pressable>
                 </View>
               </View>
             </View>
@@ -310,16 +471,46 @@ export default function ArtisanRegistrationScreen() {
 
           </View>
 
+          {isLoading && (
+            <View style={styles.loadingRow}>
+              <ActivityIndicator color={COLORS.primary} />
+              <Text style={styles.helperText}>Loading your account and craft options...</Text>
+            </View>
+          )}
+          {!!loadError && (
+            <Text accessibilityRole="alert" style={styles.errorText}>
+              {loadError}
+            </Text>
+          )}
+          {!!loadError && !isLoading && (
+            <Pressable onPress={loadOnboarding} style={styles.retryButton}>
+              <Text style={styles.retryButtonText}>Retry loading</Text>
+            </Pressable>
+          )}
+          {!!formError && (
+            <Text accessibilityRole="alert" style={styles.errorText}>
+              {formError}
+            </Text>
+          )}
+
           {/* Primary Action Button */}
           <Pressable 
             style={({ pressed }) => [
               styles.submitButton,
-              pressed && styles.submitButtonPressed
+              pressed && !isSubmitting && isReady && styles.submitButtonPressed,
+              (isSubmitting || !isReady) && styles.submitButtonDisabled,
             ]}
             onPress={handleCreateProfile}
+            disabled={isSubmitting || !isReady}
           >
-            <Text style={styles.submitButtonText}>Create Artisan Profile</Text>
-            <MaterialCommunityIcons name="arrow-right" size={20} color={COLORS.surface} />
+            {isSubmitting ? (
+              <ActivityIndicator color={COLORS.surface} />
+            ) : (
+              <>
+                <Text style={styles.submitButtonText}>Create Artisan Profile</Text>
+                <MaterialCommunityIcons name="arrow-right" size={20} color={COLORS.surface} />
+              </>
+            )}
           </Pressable>
 
           {/* Footer Note */}
@@ -333,9 +524,18 @@ export default function ArtisanRegistrationScreen() {
       </KeyboardAvoidingView>
 
       {/* Render Dropdown Modals */}
-      {renderDropdownModal('craft', 'Craft / Art Form', CRAFT_OPTIONS, craftType, setCraftType)}
-      {renderDropdownModal('experience', 'Years of Experience', EXPERIENCE_OPTIONS, experience, setExperience)}
-      {renderDropdownModal('state', 'State', STATE_OPTIONS, state, setState)}
+      {renderDropdownModal(
+        'craft',
+        'Craft / Art Form',
+        craftCategories.map((category) => ({ value: category.id, label: category.name_en })),
+        craftTypeId,
+        setCraftTypeId
+      )}
+      {renderDropdownModal('state', 'State', stateOptions, stateName, (value) => {
+        setStateName(value);
+        setRegionId('');
+      })}
+      {renderDropdownModal('district', 'District / City', districtOptions, regionId, setRegionId)}
 
     </SafeAreaView>
   );
@@ -620,10 +820,6 @@ const styles = StyleSheet.create({
   required: {
     color: COLORS.primary,
   },
-  inputWrapper: {
-    position: 'relative',
-    justifyContent: 'center',
-  },
   input: {
     width: '100%',
     backgroundColor: COLORS.inputBg,
@@ -636,35 +832,16 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontWeight: '500',
   },
-  inputIcon: {
-    position: 'absolute',
-    right: 14,
-  },
-  mobileInputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  countryCode: {
-    backgroundColor: 'rgba(251, 236, 229, 0.7)',
+  accountValue: {
+    width: '100%',
+    backgroundColor: COLORS.sageSoft,
     borderWidth: 1,
-    borderRightWidth: 0,
-    borderColor: COLORS.border,
-    borderTopLeftRadius: 12,
-    borderBottomLeftRadius: 12,
-    paddingHorizontal: 14,
+    borderColor: COLORS.borderLight,
+    borderRadius: 12,
+    paddingHorizontal: 16,
     paddingVertical: 12,
-    height: '100%',
-    justifyContent: 'center',
-  },
-  countryCodeText: {
     fontSize: 14,
-    fontWeight: '600',
-    color: COLORS.textMuted,
-  },
-  mobileInput: {
-    flex: 1,
-    borderTopLeftRadius: 0,
-    borderBottomLeftRadius: 0,
+    color: COLORS.textSecondary,
   },
   helperTextRow: {
     flexDirection: 'row',
@@ -767,6 +944,9 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.98 }],
     backgroundColor: COLORS.primaryDark,
   },
+  submitButtonDisabled: {
+    opacity: 0.65,
+  },
   submitButtonText: {
     color: COLORS.surface,
     fontSize: 16,
@@ -791,6 +971,28 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '500',
     color: COLORS.textMuted,
+  },
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  errorText: {
+    color: COLORS.error,
+    fontSize: 12,
+    marginBottom: 8,
+  },
+  retryButton: {
+    alignSelf: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  retryButtonText: {
+    color: COLORS.primary,
+    fontSize: 13,
+    fontWeight: '600',
   },
   modalOverlay: {
     flex: 1,
