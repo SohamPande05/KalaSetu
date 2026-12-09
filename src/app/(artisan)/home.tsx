@@ -64,7 +64,7 @@ export default function ArtisanHomeScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor="rgba(255,248,245,0.9)" />
+      <StatusBar barStyle="dark-content" />
       
       {/* Sticky Header */}
       <ScreenHeader

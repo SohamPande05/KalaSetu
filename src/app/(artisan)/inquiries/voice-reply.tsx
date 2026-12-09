@@ -121,7 +121,7 @@ export default function VoiceReplyScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar barStyle="dark-content" />
 
       {/* Header */}
       <DetailHeader

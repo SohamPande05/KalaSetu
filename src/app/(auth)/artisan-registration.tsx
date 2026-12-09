@@ -264,7 +264,7 @@ export default function ArtisanRegistrationScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar barStyle="dark-content" />
       
       {/* Background Motifs */}
       <View style={[StyleSheet.absoluteFill, { zIndex: -1, pointerEvents: 'none' }]}>

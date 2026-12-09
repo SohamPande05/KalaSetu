@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
   View,
   Text,
@@ -18,6 +18,9 @@ import { Colors as COLORS } from '@/constants/colors';
 
 export default function ArtisanLoginScreen() {
   const router = useRouter();
+  const handleSignedIn = useCallback(({ needsArtisanSetup }: { needsArtisanSetup: boolean }) => {
+    router.replace(needsArtisanSetup ? '/artisan-registration' : '/home');
+  }, [router]);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -29,7 +32,7 @@ export default function ArtisanLoginScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar barStyle="dark-content" />
       
       <View style={[StyleSheet.absoluteFill, { zIndex: -1, pointerEvents: 'none' }]}>
         <View style={styles.topRightWash} />
@@ -40,9 +43,10 @@ export default function ArtisanLoginScreen() {
       <ScrollView 
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
-          <Pressable onPress={handleBack} style={styles.backButton}>
+          <Pressable accessibilityRole="button" onPress={handleBack} style={styles.backButton}>
             <MaterialCommunityIcons name="arrow-left" size={20} color={COLORS.textSecondary} />
             <Text style={styles.backText}>Back</Text>
           </Pressable>
@@ -59,23 +63,20 @@ export default function ArtisanLoginScreen() {
           <View style={styles.badgeContainer}>
             <Text style={styles.badgeText}>ARTISAN & SELLER</Text>
           </View>
-          <Text style={styles.mainTitle}>Welcome back, Artisan</Text>
+          <Text style={styles.mainTitle}>Artisan access</Text>
           <Text style={styles.subtitle}>
             Manage your craft, reach buyers, and grow your market.
           </Text>
         </View>
 
-        <HeroCardStack />
-
         <View style={styles.loginCard}>
-          <Text style={styles.cardTitle}>Continue with email</Text>
           <EmailPasswordAuthForm
             expectedRole="artisan"
-            onSignedIn={({ needsArtisanSetup }) =>
-              router.replace(needsArtisanSetup ? '/artisan-registration' : '/home')
-            }
+            onSignedIn={handleSignedIn}
           />
         </View>
+
+        <HeroCardStack />
 
         <View style={styles.benefitsContainer}>
           <View style={styles.benefitRow}>
@@ -88,18 +89,6 @@ export default function ArtisanLoginScreen() {
           </View>
         </View>
 
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>
-            Confirm your email if Supabase asks before your first sign-in.
-          </Text>
-          <View style={styles.languageContainer}>
-            <Text style={styles.languageLabel}>Language:</Text>
-            <Pressable style={styles.languageSelector}>
-              <Text style={styles.languageValue}>Marathi</Text>
-              <MaterialCommunityIcons name="chevron-down" size={16} color={COLORS.text} />
-            </Pressable>
-          </View>
-        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -229,12 +218,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     marginTop: 10,
   },
-  cardTitle: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: COLORS.textSecondary,
-    marginBottom: 14,
-  },
   benefitsContainer: {
     marginTop: 20,
     paddingHorizontal: 6,
@@ -248,34 +231,5 @@ const styles = StyleSheet.create({
   benefitText: {
     fontSize: 12.5,
     color: COLORS.textSecondary,
-  },
-  footer: {
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 20,
-  },
-  footerText: {
-    fontSize: 13,
-    color: COLORS.textSecondary,
-  },
-  languageContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 10,
-  },
-  languageLabel: {
-    fontSize: 11.5,
-    color: COLORS.textSecondary,
-  },
-  languageSelector: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  languageValue: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: COLORS.text,
   },
 });

@@ -1,14 +1,69 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
+  type TextInputProps,
   View,
 } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
 import { Colors as COLORS } from '@/constants/colors';
 import { supabase } from '@/lib/supabase';
+
+WebBrowser.maybeCompleteAuthSession();
+
+const GOOGLE_SIGN_IN_ROLE_KEY = 'kalasetu.google-sign-in-role';
+const EMAIL_RETRY_DELAY = 60;
+
+type FieldName = 'name' | 'phone' | 'email' | 'password';
+type AuthAction = 'email' | 'google' | 'confirm' | 'resend';
+type InputHandle = React.ComponentRef<typeof TextInput>;
+
+function getAuthError(code?: string, status?: number) {
+  switch (code) {
+    case 'invalid_credentials': return 'The email or password is incorrect. Check both and try again.';
+    case 'email_not_confirmed': return 'Your email is still awaiting confirmation. Open the link in your inbox and try again.';
+    case 'email_address_invalid':
+    case 'validation_failed': return 'Check the email address and try again.';
+    case 'weak_password': return 'Choose a stronger password and try again.';
+    case 'over_email_send_rate_limit':
+    case 'over_request_rate_limit': return 'Too many attempts. Wait a moment and try again.';
+    default: return status && status >= 500
+      ? 'We couldn’t complete your request right now. Please try again in a moment.'
+      : 'Something went wrong. Check your connection and try again.';
+  }
+}
+
+function readAuthParams(url: URL) {
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  return (name: string) => fragment.get(name) ?? url.searchParams.get(name);
+}
+
+function AuthField({ label, error, trailing, inputRef, style, ...props }: TextInputProps & {
+  label: string;
+  error?: string;
+  trailing?: React.ReactNode;
+  inputRef: React.Ref<InputHandle>;
+}) {
+  const errorId = `auth-${label.toLowerCase().replaceAll(' ', '-')}-error`;
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <View style={[styles.inputRow, !!error && styles.inputRowError]}>
+        <TextInput {...props} ref={inputRef} accessibilityLabel={label}
+          accessibilityHint={Platform.OS === 'web' ? undefined : error}
+          aria-describedby={error ? errorId : undefined} style={[styles.input, style]} />
+        {trailing}
+      </View>
+      {error && <Text nativeID={errorId} accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text>}
+    </View>
+  );
+}
 
 type AuthenticatedUser = {
   needsArtisanSetup: boolean;
@@ -16,8 +71,16 @@ type AuthenticatedUser = {
 
 type EmailPasswordAuthFormProps = {
   expectedRole: 'artisan' | 'customer';
-  onSignedIn?: (result: AuthenticatedUser) => void;
+  onSignedIn: (result: AuthenticatedUser) => void;
 };
+
+function getAuthReturnUrl(role: EmailPasswordAuthFormProps['expectedRole']) {
+  const path = role === 'artisan' ? '/artisan-login' : '/customer-login';
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    return `${window.location.origin}${path}`;
+  }
+  return Linking.createURL(path);
+}
 
 export default function EmailPasswordAuthForm({
   expectedRole,
@@ -29,80 +92,372 @@ export default function EmailPasswordAuthForm({
   const [phoneNumber, setPhoneNumber] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [action, setAction] = useState<AuthAction | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [confirmationEmail, setConfirmationEmail] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldName, string>>>({});
+  const [showPassword, setShowPassword] = useState(false);
+  const [resendAfter, setResendAfter] = useState(0);
+  const [resendWait, setResendWait] = useState(0);
+  const incomingUrl = Linking.useLinkingURL();
+  const usedEmailLink = useRef<string | null>(null);
+  const nameInput = useRef<InputHandle>(null);
+  const phoneInput = useRef<InputHandle>(null);
+  const emailInput = useRef<InputHandle>(null);
+  const passwordInput = useRef<InputHandle>(null);
+  const isSubmitting = action !== null;
 
-  const finishSignIn = async (userId: string) => {
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', userId)
-      .maybeSingle();
+  useEffect(() => {
+    if (!resendAfter) return;
+    const update = () => {
+      const remaining = Math.max(0, Math.ceil((resendAfter - Date.now()) / 1000));
+      setResendWait(remaining);
+      if (!remaining) clearInterval(timer);
+    };
+    const timer = setInterval(update, 1000);
+    update();
+    return () => clearInterval(timer);
+  }, [resendAfter]);
 
-    if (profileError) {
-      setErrorMessage(profileError.message);
-      return;
-    }
+  useEffect(() => {
+    if (!confirmationEmail) return;
+    const timer = setTimeout(() => setPassword(''), 15 * 60 * 1000);
+    return () => clearTimeout(timer);
+  }, [confirmationEmail]);
 
-    if (!profile) {
-      setErrorMessage('Your account profile is missing. Apply the profile setup SQL, then try again.');
-      return;
-    }
-
-    if (profile.role !== expectedRole) {
-      setErrorMessage(
-        `This is not a ${expectedRole} account. Sign in through the correct role instead.`
-      );
-      return;
-    }
-
-    let needsArtisanSetup = false;
-    if (expectedRole === 'artisan') {
-      const { data: artisan, error: artisanError } = await supabase
-        .from('artisans')
-        .select('id')
+  const finishSignIn = useCallback(
+    async (userId: string, allowInitialArtisanClaim = false) => {
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('role')
         .eq('id', userId)
         .maybeSingle();
 
-      if (artisanError) {
-        setErrorMessage(artisanError.message);
+      if (profileError) {
+        setErrorMessage('We couldn’t load your account. Please try again.');
         return;
       }
 
-      needsArtisanSetup = !artisan;
+      if (!profile) {
+        setErrorMessage('Your account profile is unavailable. Contact KalaSetu support for help.');
+        return;
+      }
+
+      let role = profile.role;
+      if (expectedRole === 'artisan' && role === 'customer' && allowInitialArtisanClaim) {
+        const { error: claimError } = await supabase.rpc('claim_initial_artisan_role');
+        if (claimError) {
+          setErrorMessage(claimError.code === '42501'
+            ? 'This Google account is already set up as a customer. Sign in as a customer or use another Google account.'
+            : 'We couldn’t set up your artisan account. Please try again.');
+          return;
+        }
+        role = 'artisan';
+      }
+
+      if (role !== expectedRole) {
+        setErrorMessage(
+          `This account uses a different role. Use the ${expectedRole === 'artisan' ? 'customer' : 'artisan'} sign-in screen or choose another account.`
+        );
+        return;
+      }
+
+      let needsArtisanSetup = false;
+      if (expectedRole === 'artisan') {
+        const { data: artisan, error: artisanError } = await supabase
+          .from('artisans')
+          .select('id')
+          .eq('id', userId)
+          .maybeSingle();
+
+        if (artisanError) {
+          setErrorMessage('We couldn’t load your artisan profile. Please try again.');
+          return;
+        }
+
+        needsArtisanSetup = !artisan;
+      }
+
+      setPassword('');
+      setConfirmationEmail('');
+      onSignedIn({ needsArtisanSetup });
+    },
+    [expectedRole, onSignedIn]
+  );
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      return;
+    }
+    const url = new URL(window.location.href);
+    const requestedRole = window.sessionStorage.getItem(GOOGLE_SIGN_IN_ROLE_KEY);
+    const readParam = readAuthParams(url);
+    if (readParam('error') || readParam('error_code')) {
+      window.sessionStorage.removeItem(GOOGLE_SIGN_IN_ROLE_KEY);
+      setErrorMessage(readParam('error_code') === 'otp_expired'
+        ? 'This confirmation link has expired or was already used. Try signing in, or request a new email.'
+        : 'We couldn’t complete sign-in from this link. Please try again.');
+      return;
     }
 
-    setSuccessMessage('Signed in successfully.');
-    onSignedIn?.({ needsArtisanSetup });
-  };
+    let active = true;
+    // getSession waits for Supabase to process the browser redirect before querying the profile.
+    void supabase.auth.getSession().then(async ({ data, error }) => {
+      if (!active) return;
+      window.sessionStorage.removeItem(GOOGLE_SIGN_IN_ROLE_KEY);
+      if (error) {
+        setErrorMessage(getAuthError(error.code, error.status));
+        return;
+      }
+      if (data.session?.user) {
+        const { user } = data.session;
+        await finishSignIn(user.id, requestedRole === expectedRole && user.app_metadata.provider === 'google');
+      }
+    }).catch(() => {
+      if (active) setErrorMessage('Could not complete sign-in. Please try again.');
+    });
+    return () => { active = false; };
+  }, [expectedRole, finishSignIn]);
 
-  const handleSubmit = async () => {
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !confirmationEmail || action === 'confirm') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const user = session?.user;
+      if (event !== 'SIGNED_IN' || user?.email?.toLowerCase() !== confirmationEmail.toLowerCase()) return;
+      clearTimeout(timer);
+      // Leave the auth callback before querying Supabase again.
+      timer = setTimeout(() => {
+        void finishSignIn(user.id).catch(() => setErrorMessage('We couldn’t open your account. Please try again.'));
+      }, 0);
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.unsubscribe();
+    };
+  }, [action, confirmationEmail, finishSignIn]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !incomingUrl || usedEmailLink.current === incomingUrl) return;
+    let url: URL;
+    try {
+      url = new URL(incomingUrl);
+    } catch {
+      return;
+    }
+    const expected = new URL(getAuthReturnUrl(expectedRole));
+    if (url.protocol !== expected.protocol || url.host !== expected.host || url.pathname !== expected.pathname) return;
+
+    const readParam = readAuthParams(url);
+    if (readParam('type') !== 'signup' && readParam('error_code') !== 'otp_expired') return;
+    usedEmailLink.current = incomingUrl;
+    Linking.clearInitialURL();
+    const accessToken = readParam('access_token');
+    const refreshToken = readParam('refresh_token');
+    if (!accessToken || !refreshToken) {
+      setErrorMessage('This confirmation link has expired or was already used. Try signing in, or request a new email.');
+      return;
+    }
+
+    setAction('confirm');
+    setErrorMessage('');
+    void supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken })
+      .then(async ({ data, error }) => {
+        if (error || !data.user) {
+          setErrorMessage('We couldn’t sign you in from this email. Try signing in with your password.');
+          return;
+        }
+        await finishSignIn(data.user.id);
+      })
+      .catch(() => setErrorMessage('We couldn’t complete confirmation. Check your connection and try again.'))
+      .finally(() => setAction(null));
+  }, [expectedRole, finishSignIn, incomingUrl]);
+
+  const handleGoogleSignIn = async () => {
     setErrorMessage('');
     setSuccessMessage('');
+    setFieldErrors({});
+    setAction('google');
 
-    if (!email.trim() || !password) {
-      setErrorMessage('Enter your email and password.');
+    try {
+      const redirectTo = getAuthReturnUrl(expectedRole);
+
+      if (Platform.OS === 'web') {
+        window.sessionStorage.setItem(GOOGLE_SIGN_IN_ROLE_KEY, expectedRole);
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: { redirectTo },
+        });
+        if (error) {
+          window.sessionStorage.removeItem(GOOGLE_SIGN_IN_ROLE_KEY);
+          setErrorMessage(getAuthError(error.code, error.status));
+        }
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo,
+          skipBrowserRedirect: true,
+        },
+      });
+
+      if (error || !data?.url) {
+        setErrorMessage('Could not start Google sign-in. Please try again.');
+        return;
+      }
+
+      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+      if (result.type !== 'success' || !result.url) {
+        if (result.type !== 'cancel') setSuccessMessage('Google sign-in closed before it finished. You can try again.');
+        return;
+      }
+
+      const parsedUrl = new URL(result.url);
+      const readParam = readAuthParams(parsedUrl);
+      if (readParam('error') || readParam('error_code')) {
+        setErrorMessage('Google sign-in couldn’t be completed. Try again or use your email.');
+        return;
+      }
+
+      const code = parsedUrl.searchParams.get('code');
+      if (code) {
+        const { data: sessionData, error: exchangeError } =
+          await supabase.auth.exchangeCodeForSession(code);
+        if (exchangeError || !sessionData.user) {
+          setErrorMessage('Google sign-in couldn’t be completed. Please try again.');
+          return;
+        }
+        await finishSignIn(sessionData.user.id, true);
+        return;
+      }
+
+      const accessToken = readParam('access_token');
+      const refreshToken = readParam('refresh_token');
+      if (accessToken && refreshToken) {
+        const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (sessionError || !sessionData.user) {
+          setErrorMessage('Google sign-in couldn’t be completed. Please try again.');
+          return;
+        }
+        await finishSignIn(sessionData.user.id, true);
+        return;
+      }
+      setErrorMessage('Google sign-in returned without a session. Please try again.');
+    } catch {
+      if (Platform.OS === 'web') window.sessionStorage.removeItem(GOOGLE_SIGN_IN_ROLE_KEY);
+      setErrorMessage('Could not complete Google sign-in. Check your connection and try again.');
+    } finally {
+      setAction(null);
+    }
+  };
+
+  const resendConfirmation = async () => {
+    if (isSubmitting || Date.now() < resendAfter) return;
+    setErrorMessage('');
+    setSuccessMessage('');
+    setAction('resend');
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: confirmationEmail,
+        options: { emailRedirectTo: getAuthReturnUrl(expectedRole) },
+      });
+      if (error) {
+        if (error.status === 429) setResendAfter(Date.now() + EMAIL_RETRY_DELAY * 1000);
+        setErrorMessage(getAuthError(error.code, error.status));
+        return;
+      }
+      setResendAfter(Date.now() + EMAIL_RETRY_DELAY * 1000);
+      setSuccessMessage('If your account still needs confirmation, a new link will arrive shortly. Check spam too.');
+    } catch {
+      setErrorMessage('Could not request a new confirmation email. Please try again.');
+    } finally {
+      setAction(null);
+    }
+  };
+
+  async function signInWithPassword(address: string) {
+    const { data, error } = await supabase.auth.signInWithPassword({ email: address, password });
+    if (!error) {
+      await finishSignIn(data.user.id);
       return;
     }
+    if (error.code === 'email_not_confirmed') setConfirmationEmail(address);
+    if (error.code === 'invalid_credentials') {
+      setConfirmationEmail('');
+      setIsSignUp(false);
+    }
+    setErrorMessage(getAuthError(error.code, error.status));
+  }
 
-    const normalizedPhone = phoneNumber.replace(/\D/g, '');
-    if (isSignUp && !fullName.trim()) {
-      setErrorMessage('Enter your full name.');
+  async function continueAfterConfirmation() {
+    if (isSubmitting) return;
+    setErrorMessage('');
+    setSuccessMessage('');
+    if (!password) {
+      setConfirmationEmail('');
+      setIsSignUp(false);
+      setSuccessMessage('Sign in to continue with your account.');
       return;
+    }
+    setAction('confirm');
+    try {
+      await signInWithPassword(confirmationEmail);
+    } catch {
+      setErrorMessage('Could not sign in. Check your connection and try again.');
+    } finally {
+      setAction(null);
+    }
+  }
+
+  function resetMode(nextSignUp: boolean) {
+    setIsSignUp(nextSignUp);
+    setConfirmationEmail('');
+    setPassword('');
+    setShowPassword(false);
+    setErrorMessage('');
+    setSuccessMessage('');
+    setFieldErrors({});
+  }
+
+  const handleSubmit = async () => {
+    if (isSubmitting) return;
+    setErrorMessage('');
+    setSuccessMessage('');
+    const address = email.trim();
+    const normalizedPhone = phoneNumber.replace(/\D/g, '');
+    const errors: Partial<Record<FieldName, string>> = {};
+    if (isSignUp && !fullName.trim()) {
+      errors.name = 'Enter your full name.';
     }
     if (isSignUp && expectedRole === 'artisan' && !/^\d{10}$/.test(normalizedPhone)) {
-      setErrorMessage('Enter a valid 10-digit Indian mobile number.');
+      errors.phone = 'Enter a 10-digit Indian mobile number.';
+    }
+    if (!address) errors.email = 'Enter your email address.';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) errors.email = 'Enter an email address such as name@example.com.';
+    if (!password) errors.password = 'Enter your password.';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) {
+      setErrorMessage('Check the highlighted fields and try again.');
+      const firstInvalidInput = errors.name ? nameInput : errors.phone ? phoneInput : errors.email ? emailInput : passwordInput;
+      firstInvalidInput.current?.focus();
       return;
     }
 
-    setIsSubmitting(true);
+    setAction('email');
     try {
       if (isSignUp) {
         const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
+          email: address,
           password,
           options: {
+            emailRedirectTo: getAuthReturnUrl(expectedRole),
             data: {
               role: expectedRole,
               full_name: fullName.trim(),
@@ -112,16 +467,20 @@ export default function EmailPasswordAuthForm({
         });
 
         if (error) {
-          setErrorMessage(error.message);
+          const message = getAuthError(error.code, error.status);
+          if (error.code === 'weak_password') {
+            setFieldErrors({ password: message });
+            setErrorMessage('Check the highlighted field and try again.');
+            passwordInput.current?.focus();
+          } else setErrorMessage(message);
           return;
         }
 
         if (!data.session || !data.user) {
           setIsSignUp(false);
-          setPassword('');
-          setSuccessMessage(
-            'Check your email for a confirmation link, then return here to sign in.'
-          );
+          setShowPassword(false);
+          setConfirmationEmail(address);
+          setResendAfter(Date.now() + EMAIL_RETRY_DELAY * 1000);
           return;
         }
 
@@ -129,125 +488,125 @@ export default function EmailPasswordAuthForm({
         return;
       }
 
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-
-      if (error) {
-        setErrorMessage(error.message);
-        return;
-      }
-
-      await finishSignIn(data.user.id);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Could not reach Supabase. Check your connection and try again.'
-      );
+      await signInWithPassword(address);
+    } catch {
+      setErrorMessage('We couldn’t reach KalaSetu. Check your connection and try again.');
     } finally {
-      setIsSubmitting(false);
+      setAction(null);
     }
   };
 
+  const notice = errorMessage ? (
+    <View style={[styles.notice, styles.errorNotice]} accessibilityRole="alert" accessibilityLiveRegion="assertive">
+      <MaterialCommunityIcons name="alert-circle-outline" size={20} color={COLORS.error} />
+      <Text style={styles.errorText}>{errorMessage}</Text>
+    </View>
+  ) : successMessage ? (
+    <View style={[styles.notice, styles.successNotice]} role="status" accessibilityLiveRegion="polite">
+      <MaterialCommunityIcons name="check-circle-outline" size={20} color={COLORS.success} />
+      <Text style={styles.successText}>{successMessage}</Text>
+    </View>
+  ) : null;
+
+  function clearFieldError(field: FieldName) {
+    setFieldErrors(errors => errors[field] ? { ...errors, [field]: undefined } : errors);
+  }
+
+  if (confirmationEmail || action === 'confirm') {
+    return (
+      <View style={styles.container}>
+        <View style={styles.mailIcon}>
+          <MaterialCommunityIcons name="email-check-outline" size={28} color={COLORS.sage} />
+        </View>
+        <Text accessibilityRole="header" style={styles.heading}>
+          {confirmationEmail ? 'Check your email' : 'Confirming your email'}
+        </Text>
+        {confirmationEmail ? (
+          <Text style={styles.description}>
+            Open the confirmation link sent to <Text style={styles.strong}>{confirmationEmail}</Text>.
+            If you open it on another device, select Continue below afterward.
+          </Text>
+        ) : null}
+        {notice}
+        {action === 'confirm' && !confirmationEmail ? (
+          <ActivityIndicator accessibilityLabel="Confirming your email" color={COLORS.primary} />
+        ) : (
+          <>
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: isSubmitting, busy: action === 'confirm' }}
+              disabled={isSubmitting} onPress={continueAfterConfirmation}
+              style={({ pressed }) => [styles.button, pressed && styles.pressed, isSubmitting && styles.disabled]}>
+              {action === 'confirm' && <ActivityIndicator size="small" color={COLORS.white} />}
+              <Text style={styles.buttonText}>{action === 'confirm' ? 'Checking confirmation…' : 'Continue after confirming'}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={isSubmitting || resendWait > 0}
+              onPress={resendConfirmation} style={[styles.textButton, resendWait > 0 && styles.disabled]}>
+              <Text style={styles.link}>
+                {action === 'resend' ? 'Requesting a new link…' : resendWait > 0 ? `Resend available in ${resendWait}s` : 'Resend confirmation email'}
+              </Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={isSubmitting} onPress={() => resetMode(false)} style={styles.textButton}>
+              <Text style={styles.link}>Back to sign in</Text>
+            </Pressable>
+          </>
+        )}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
+      <Text accessibilityRole="header" style={styles.heading}>{isSignUp ? 'Create your account' : 'Sign in'}</Text>
+      {notice}
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: isSubmitting, busy: action === 'google' }}
+        disabled={isSubmitting} onPress={handleGoogleSignIn}
+        style={({ pressed }) => [styles.googleButton, pressed && styles.pressed, isSubmitting && styles.disabled]}>
+        {action === 'google' ? <ActivityIndicator size="small" color={COLORS.primary} /> : (
+          <MaterialCommunityIcons name="google" size={19} color={COLORS.text} />
+        )}
+        <Text style={styles.googleText}>{action === 'google' ? 'Opening Google…' : 'Continue with Google'}</Text>
+      </Pressable>
+      <View style={styles.dividerRow} accessible={false}>
+        <View style={styles.dividerLine} />
+        <Text style={styles.description}>or use email</Text>
+        <View style={styles.dividerLine} />
+      </View>
+
       {isSignUp && (
-        <TextInput
-          accessibilityLabel="Full name"
-          autoCapitalize="words"
-          onChangeText={setFullName}
-          placeholder="Full name"
-          placeholderTextColor={COLORS.textSecondary}
-          style={styles.input}
-          textContentType="name"
-          value={fullName}
-        />
+        <AuthField label="Full name" inputRef={nameInput} autoCapitalize="words" error={fieldErrors.name} value={fullName}
+          autoComplete="name" onChangeText={value => { setFullName(value); clearFieldError('name'); }} />
       )}
       {isSignUp && expectedRole === 'artisan' && (
-        <TextInput
-          accessibilityLabel="10-digit Indian mobile number"
-          keyboardType="phone-pad"
-          maxLength={10}
-          onChangeText={(value) => setPhoneNumber(value.replace(/\D/g, '').slice(0, 10))}
-          placeholder="Mobile number (10 digits)"
-          placeholderTextColor={COLORS.textSecondary}
-          style={styles.input}
-          textContentType="telephoneNumber"
-          value={phoneNumber}
-        />
+        <AuthField label="Mobile number" inputRef={phoneInput} error={fieldErrors.phone} keyboardType="phone-pad" maxLength={10}
+          placeholder="10-digit Indian number" autoComplete="tel-national" value={phoneNumber}
+          onChangeText={value => { setPhoneNumber(value.replace(/\D/g, '').slice(0, 10)); clearFieldError('phone'); }} />
       )}
-      <TextInput
-        accessibilityLabel="Email address"
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="email-address"
-        onChangeText={setEmail}
-        placeholder="Email address"
-        placeholderTextColor={COLORS.textSecondary}
-        style={styles.input}
-        textContentType="emailAddress"
-        value={email}
-      />
-      <TextInput
-        accessibilityLabel="Password"
-        autoCapitalize="none"
-        onChangeText={setPassword}
-        onSubmitEditing={handleSubmit}
-        placeholder="Password"
-        placeholderTextColor={COLORS.textSecondary}
-        returnKeyType="done"
-        secureTextEntry
-        style={styles.input}
-        textContentType={isSignUp ? 'newPassword' : 'password'}
-        value={password}
-      />
+      <AuthField label="Email address" inputRef={emailInput} autoCapitalize="none" autoCorrect={false} error={fieldErrors.email}
+        keyboardType="email-address" autoComplete="email" value={email}
+        onChangeText={value => { setEmail(value); clearFieldError('email'); }} />
+      <AuthField label="Password" inputRef={passwordInput} autoCapitalize="none" autoCorrect={false} error={fieldErrors.password}
+        onChangeText={value => { setPassword(value); clearFieldError('password'); }}
+        onSubmitEditing={handleSubmit} returnKeyType="done" secureTextEntry={!showPassword}
+        autoComplete={isSignUp ? 'new-password' : 'current-password'} value={password}
+        trailing={(
+          <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+            onPress={() => setShowPassword(!showPassword)} style={styles.passwordToggle}>
+            <MaterialCommunityIcons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={22} color={COLORS.textSecondary} />
+          </Pressable>
+        )} />
 
-      {!!errorMessage && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {errorMessage}
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: isSubmitting, busy: action === 'email' }}
+        disabled={isSubmitting} onPress={handleSubmit}
+        style={({ pressed }) => [styles.button, pressed && styles.pressed, isSubmitting && styles.disabled]}>
+        {action === 'email' && <ActivityIndicator size="small" color={COLORS.white} />}
+        <Text style={styles.buttonText}>
+          {isSignUp ? (action === 'email' ? 'Creating account…' : 'Create account') : (action === 'email' ? 'Signing in…' : 'Sign in with email')}
         </Text>
-      )}
-      {!!successMessage && (
-        <Text accessibilityRole="text" style={styles.success}>
-          {successMessage}
-        </Text>
-      )}
-
-      <Pressable
-        accessibilityRole="button"
-        disabled={isSubmitting}
-        onPress={handleSubmit}
-        style={({ pressed }) => [
-          styles.button,
-          pressed && !isSubmitting && styles.buttonPressed,
-          isSubmitting && styles.buttonDisabled,
-        ]}
-      >
-        {isSubmitting ? (
-          <ActivityIndicator color={COLORS.white} />
-        ) : (
-          <Text style={styles.buttonText}>
-            {isSignUp ? 'Create account with email' : 'Sign in with email'}
-          </Text>
-        )}
       </Pressable>
-
       {(signUpEnabled || isSignUp) && (
-        <Pressable
-          accessibilityRole="button"
-          disabled={isSubmitting}
-          onPress={() => {
-            setIsSignUp(!isSignUp);
-            setErrorMessage('');
-            setSuccessMessage('');
-          }}
-          style={styles.modeToggle}
-        >
-          <Text style={styles.modeText}>
+        <Pressable accessibilityRole="button" disabled={isSubmitting} onPress={() => resetMode(!isSignUp)} style={styles.textButton}>
+          <Text style={styles.description}>
             {isSignUp ? 'Already have an account? ' : 'New to KalaSetu? '}
-            <Text style={styles.modeLink}>{isSignUp ? 'Sign in' : 'Create account'}</Text>
+            <Text style={styles.link}>{isSignUp ? 'Sign in' : 'Create an account'}</Text>
           </Text>
         </Pressable>
       )}
@@ -256,57 +615,41 @@ export default function EmailPasswordAuthForm({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    width: '100%',
-    gap: 12,
+  container: { width: '100%', gap: 14 },
+  heading: { color: COLORS.text, fontSize: 23, fontWeight: '700' },
+  description: { color: COLORS.textSecondary, fontSize: 14, lineHeight: 20 },
+  strong: { color: COLORS.text, fontWeight: '700' },
+  label: { color: COLORS.text, fontSize: 14, fontWeight: '600' },
+  field: { gap: 6 },
+  inputRow: {
+    minHeight: 48, flexDirection: 'row', alignItems: 'center',
+    borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, backgroundColor: COLORS.inputBg,
   },
-  input: {
-    width: '100%',
-    minHeight: 48,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    backgroundColor: COLORS.inputBg,
-    color: COLORS.text,
-    fontSize: 14,
-  },
+  inputRowError: { borderColor: COLORS.error },
+  input: { flex: 1, minHeight: 48, paddingHorizontal: 13, paddingVertical: 10, color: COLORS.text, fontSize: 16 },
+  passwordToggle: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   button: {
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 12,
-    backgroundColor: COLORS.primary,
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, backgroundColor: COLORS.primary,
   },
-  buttonPressed: {
-    opacity: 0.85,
+  buttonText: { color: COLORS.white, fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  pressed: { opacity: 0.8 },
+  disabled: { opacity: 0.65 },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: COLORS.borderLight },
+  googleButton: {
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 9, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: COLORS.border, borderRadius: 12,
   },
-  buttonDisabled: {
-    opacity: 0.7,
+  googleText: { color: COLORS.text, fontSize: 15, fontWeight: '600' },
+  textButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  link: { color: COLORS.primary, fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  mailIcon: {
+    width: 50, height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.sageSoft,
   },
-  buttonText: {
-    color: COLORS.white,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  modeToggle: {
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  modeText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-  },
-  modeLink: {
-    color: COLORS.primary,
-    fontWeight: '600',
-  },
-  error: {
-    color: COLORS.error,
-    fontSize: 12,
-  },
-  success: {
-    color: COLORS.success,
-    fontSize: 12,
-  },
+  notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 12, borderRadius: 10 },
+  errorNotice: { backgroundColor: COLORS.errorSoft },
+  successNotice: { backgroundColor: COLORS.sageSoft },
+  errorText: { flexShrink: 1, color: COLORS.error, fontSize: 13, lineHeight: 19 },
+  successText: { flexShrink: 1, color: COLORS.success, fontSize: 13, lineHeight: 19 },
 });
