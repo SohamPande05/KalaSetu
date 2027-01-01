@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
+  Modal,
   View,
   Text,
   StyleSheet,
@@ -25,6 +27,10 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import { DetailHeader } from '@/components/ui';
+import {
+  getVoiceLanguageLabel,
+  SUPPORTED_VOICE_LANGUAGES,
+} from '@/lib/digitalize';
 import {
   MAX_PRODUCT_AUDIO_BYTES,
   MAX_PRODUCT_AUDIO_SECONDS,
@@ -59,25 +65,47 @@ export default function VoiceRecordScreen() {
   const { photos, error: photosError } = parseProductPhotos(photosParam);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(audioRecorder, 250);
-  const [currentLanguage, setCurrentLanguage] = useState('मराठी (Marathi)');
+  const [languageCode, setLanguageCode] = useState('mr-IN');
+  const [languageModalVisible, setLanguageModalVisible] = useState(false);
   const [recordingUri, setRecordingUri] = useState<string | null>(null);
+  const [recordingMimeType, setRecordingMimeType] = useState<ProductRecordingAsset['mimeType']>(
+    Platform.OS === 'web' ? 'audio/webm' : 'audio/mp4'
+  );
   const [recordingFileSize, setRecordingFileSize] = useState(0);
   const [recordingDurationSeconds, setRecordingDurationSeconds] = useState(0);
   const [isPreparing, setIsPreparing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const isStopping = useRef(false);
+  const handedOffRef = useRef(false);
+  const latestRecordingUriRef = useRef<string | null>(null);
   const audioPlayer = useAudioPlayer(recordingUri);
   const audioPlayerStatus = useAudioPlayerStatus(audioPlayer);
 
-  const discardLocalRecording = (uri: string) => {
-    if (uri.startsWith('blob:')) {
-      URL.revokeObjectURL(uri);
-      return;
-    }
+  useEffect(() => {
+    latestRecordingUriRef.current = recordingUri;
+  }, [recordingUri]);
 
-    const file = new File(uri);
-    if (file.exists) file.delete();
-  };
+  const discardLocalRecording = useCallback((uri: string) => {
+    try {
+      if (uri.startsWith('blob:')) {
+        URL.revokeObjectURL(uri);
+        return;
+      }
+
+      const file = new File(uri);
+      if (file.exists) file.delete();
+    } catch {
+      // Best-effort cleanup for local cache files.
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (!handedOffRef.current && latestRecordingUriRef.current) {
+        discardLocalRecording(latestRecordingUriRef.current);
+      }
+    };
+  }, [discardLocalRecording]);
 
   const startRecording = async () => {
     setErrorMessage('');
@@ -122,13 +150,26 @@ export default function VoiceRecordScreen() {
         return;
       }
 
-      const fileSize =
-        Platform.OS === 'web'
-          ? await fetch(uri).then(async (response) => {
-              if (!response.ok) throw new Error('Could not read the recorded audio.');
-              return (await response.blob()).size;
-            })
-          : new File(uri).size;
+      let fileSize: number | null = null;
+      let detectedMimeType: ProductRecordingAsset['mimeType'] =
+        Platform.OS === 'web' ? 'audio/webm' : 'audio/mp4';
+
+      if (Platform.OS === 'web') {
+        const blob = await fetch(uri).then(async (response) => {
+          if (!response.ok) throw new Error('Could not read the recorded audio.');
+          return response.blob();
+        });
+        fileSize = blob.size;
+        const normalizedType = blob.type.split(';', 1)[0].trim().toLowerCase();
+        if (normalizedType === 'audio/mp4' || normalizedType === 'video/mp4') {
+          detectedMimeType = 'audio/mp4';
+        } else {
+          detectedMimeType = 'audio/webm';
+        }
+      } else {
+        fileSize = new File(uri).size;
+        detectedMimeType = 'audio/mp4';
+      }
       if (fileSize === null || fileSize <= 0) {
         discardLocalRecording(uri);
         setErrorMessage('Could not read the recording size. Please record it again.');
@@ -141,6 +182,7 @@ export default function VoiceRecordScreen() {
       }
 
       setRecordingUri(uri);
+      setRecordingMimeType(detectedMimeType);
       setRecordingFileSize(fileSize);
       setRecordingDurationSeconds(
         Math.min(MAX_PRODUCT_AUDIO_SECONDS, durationSeconds)
@@ -219,15 +261,17 @@ export default function VoiceRecordScreen() {
 
     const recording: ProductRecordingAsset = {
       uri: recordingUri,
-      mimeType: Platform.OS === 'web' ? 'audio/webm' : 'audio/mp4',
+      mimeType: recordingMimeType,
       durationSeconds: recordingDurationSeconds,
       fileSize: recordingFileSize,
     };
+    handedOffRef.current = true;
     router.push({
       pathname: '/products/ai-processing',
       params: {
         photos: JSON.stringify(photos),
         recording: JSON.stringify(recording),
+        languageCode,
       },
     } as any);
   };
@@ -263,15 +307,13 @@ export default function VoiceRecordScreen() {
         <View style={styles.introSection}>
           <View style={styles.introTopRow}>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Choose speaking language"
               style={({ pressed }) => [styles.langPill, pressed && styles.pressedState]}
-              onPress={() => {
-                setCurrentLanguage((prev) =>
-                  prev.includes('मराठी') ? 'हिंदी (Hindi)' : 'मराठी (Marathi)'
-                );
-              }}
+              onPress={() => setLanguageModalVisible(true)}
             >
               <MaterialCommunityIcons name="translate" size={18} color={COLORS.primary} />
-              <Text style={styles.langPillText}>{currentLanguage}</Text>
+              <Text style={styles.langPillText}>{getVoiceLanguageLabel(languageCode)}</Text>
               <MaterialCommunityIcons name="chevron-down" size={18} color={COLORS.textSecondary} />
             </Pressable>
 
@@ -538,6 +580,54 @@ export default function VoiceRecordScreen() {
           </View>
         </View>
       </ScrollView>
+
+      <Modal
+        visible={languageModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLanguageModalVisible(false)}
+      >
+        <Pressable
+          style={styles.languageModalOverlay}
+          onPress={() => setLanguageModalVisible(false)}
+        >
+          <Pressable style={styles.languageModalCard} onPress={() => {}}>
+            <View style={styles.languageModalHeader}>
+              <Text style={styles.languageModalTitle}>Choose speaking language</Text>
+              <Pressable onPress={() => setLanguageModalVisible(false)} hitSlop={8}>
+                <MaterialCommunityIcons name="close" size={20} color={COLORS.textSecondary} />
+              </Pressable>
+            </View>
+            <FlatList
+              data={SUPPORTED_VOICE_LANGUAGES}
+              keyExtractor={(item) => item.code}
+              style={{ maxHeight: 380 }}
+              renderItem={({ item }) => {
+                const active = item.code === languageCode;
+                return (
+                  <Pressable
+                    style={[styles.languageOption, active && styles.languageOptionActive]}
+                    onPress={() => {
+                      setLanguageCode(item.code);
+                      setLanguageModalVisible(false);
+                    }}
+                  >
+                    <View>
+                      <Text style={[styles.languageOptionNative, active && styles.languageOptionTextActive]}>
+                        {item.native}
+                      </Text>
+                      <Text style={styles.languageOptionEnglish}>{item.english}</Text>
+                    </View>
+                    {active && (
+                      <MaterialCommunityIcons name="check-circle" size={18} color={COLORS.primary} />
+                    )}
+                  </Pressable>
+                );
+              }}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1017,5 +1107,53 @@ const styles = StyleSheet.create({
   },
   pressedState: {
     opacity: 0.7,
+  },
+  languageModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(37, 25, 17, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  languageModalCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 24,
+    maxHeight: '70%',
+  },
+  languageModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  languageModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  languageOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+  },
+  languageOptionActive: {
+    backgroundColor: COLORS.primarySoft,
+  },
+  languageOptionNative: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  languageOptionEnglish: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  languageOptionTextActive: {
+    color: COLORS.primary,
   },
 });
