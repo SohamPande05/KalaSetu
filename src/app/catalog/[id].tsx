@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  Modal,
   Platform,
   Pressable,
   SafeAreaView,
@@ -9,6 +9,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -17,6 +18,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import { DetailHeader } from '@/components/ui';
 import { getActiveProductById, type PublicProduct } from '@/lib/catalog';
+import { MAX_INQUIRY_LENGTH, sendBuyerInquiry } from '@/lib/inquiries';
 import { formatProductPrice } from '@/lib/products';
 
 export default function BuyerProductDetailScreen() {
@@ -28,6 +30,33 @@ export default function BuyerProductDetailScreen() {
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
+  const [inquiryModalVisible, setInquiryModalVisible] = useState(false);
+  const [inquiryMessage, setInquiryMessage] = useState('');
+  const [isSendingInquiry, setIsSendingInquiry] = useState(false);
+  const [inquiryError, setInquiryError] = useState('');
+  const [inquirySent, setInquirySent] = useState(false);
+
+  const handleSendInquiry = async () => {
+    if (!product || isSendingInquiry) return;
+    setInquiryError('');
+    setIsSendingInquiry(true);
+    try {
+      await sendBuyerInquiry({
+        productId: product.id,
+        artisanId: product.artisan_id,
+        message: inquiryMessage,
+      });
+      setInquirySent(true);
+      setInquiryMessage('');
+      setInquiryModalVisible(false);
+    } catch (error) {
+      setInquiryError(
+        error instanceof Error ? error.message : 'Could not send your inquiry.'
+      );
+    } finally {
+      setIsSendingInquiry(false);
+    }
+  };
 
   const loadProduct = useCallback(async () => {
     if (!productId) {
@@ -176,20 +205,88 @@ export default function BuyerProductDetailScreen() {
             <Text style={styles.bodyText}>{product.description || 'No description provided.'}</Text>
           </View>
 
+          {inquirySent && (
+            <View style={styles.sentBanner}>
+              <MaterialCommunityIcons name="check-circle-outline" size={18} color={COLORS.secondary} />
+              <Text style={styles.sentBannerText}>
+                Inquiry sent! Track the artisan’s reply from your account screen.
+              </Text>
+            </View>
+          )}
+
           <Pressable
+            accessibilityRole="button"
             style={styles.inquireBtn}
-            onPress={() =>
-              Alert.alert(
-                'Coming in Step 9',
-                'Direct buyer-to-artisan inquiry sending will be wired next in Step 9.'
-              )
-            }
+            onPress={() => {
+              setInquiryError('');
+              setInquiryModalVisible(true);
+            }}
           >
             <MaterialCommunityIcons name="message-text-outline" size={20} color={COLORS.white} />
             <Text style={styles.inquireBtnText}>Send Inquiry to Artisan</Text>
           </Pressable>
         </ScrollView>
       )}
+
+      <Modal
+        visible={inquiryModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isSendingInquiry) setInquiryModalVisible(false);
+        }}
+      >
+        <Pressable
+          style={styles.modalOverlay}
+          onPress={() => !isSendingInquiry && setInquiryModalVisible(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Message the Artisan</Text>
+            <Text style={styles.mutedText}>
+              Ask about custom sizes, bulk quantities, materials, or availability. Only you and the artisan can read this inquiry.
+            </Text>
+            <TextInput
+              accessibilityLabel="Inquiry message"
+              style={styles.inquiryInput}
+              placeholder="Namaste! I am interested in this craft…"
+              placeholderTextColor={COLORS.textMuted}
+              multiline
+              maxLength={MAX_INQUIRY_LENGTH}
+              value={inquiryMessage}
+              onChangeText={setInquiryMessage}
+              textAlignVertical="top"
+            />
+            <Text style={styles.charCount}>
+              {inquiryMessage.length} / {MAX_INQUIRY_LENGTH}
+            </Text>
+            {!!inquiryError && (
+              <Text accessibilityRole="alert" style={styles.errorText}>
+                {inquiryError}
+              </Text>
+            )}
+            <View style={styles.modalActions}>
+              <Pressable
+                disabled={isSendingInquiry}
+                style={styles.modalCancelBtn}
+                onPress={() => setInquiryModalVisible(false)}
+              >
+                <Text style={styles.mutedText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={isSendingInquiry}
+                style={styles.modalSendBtn}
+                onPress={() => void handleSendInquiry()}
+              >
+                {isSendingInquiry ? (
+                  <ActivityIndicator color={COLORS.white} />
+                ) : (
+                  <Text style={styles.inquireBtnText}>Send</Text>
+                )}
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -282,4 +379,48 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
   },
   secondaryBtnText: { fontSize: 14, fontWeight: '600', color: COLORS.primary },
+  sentBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.secondarySoft,
+    padding: 12,
+    borderRadius: 14,
+  },
+  sentBannerText: { flex: 1, fontSize: 13, fontWeight: '600', color: COLORS.secondary },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: COLORS.overlay,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    padding: 20,
+    gap: 10,
+  },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text },
+  inquiryInput: {
+    minHeight: 110,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 15,
+    color: COLORS.text,
+    backgroundColor: COLORS.inputBg,
+  },
+  charCount: { fontSize: 11, color: COLORS.textSecondary, alignSelf: 'flex-end' },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 4 },
+  modalCancelBtn: { paddingHorizontal: 14, paddingVertical: 10 },
+  modalSendBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: COLORS.primary,
+  },
 });

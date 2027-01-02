@@ -1,223 +1,188 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
+  ActivityIndicator,
+  Platform,
   Pressable,
-  ScrollView,
+  RefreshControl,
   SafeAreaView,
+  ScrollView,
   StatusBar,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import ArtisanBottomNav from '@/components/artisan-bottom-nav';
+import { EmptyState, FilterTabs, ScreenHeader, StatusBadge } from '@/components/ui';
 import {
-  ScreenHeader,
-  FilterTabs,
-  StatusBadge,
-  VoiceNarratorBanner,
-  EmptyState,
-} from '@/components/ui';
+  formatInquiryTime,
+  listArtisanInquiries,
+  type InquiryRecord,
+} from '@/lib/inquiries';
 
-type InquiryFilter = 'all' | 'new' | 'replied' | 'custom';
-
-interface InquiryItem {
-  id: string;
-  buyerName: string;
-  buyerBadge: string;
-  location: string;
-  timeAgo: string;
-  status: 'new' | 'replied' | 'custom';
-  productTitle: string;
-  productPrice: string;
-  productImage: string;
-  messageSnippet: string;
-  hasVoiceMessage?: boolean;
-}
-
-const INQUIRIES_DATA: InquiryItem[] = [
-  {
-    id: 'inq-101',
-    buyerName: 'Pooja Sharma',
-    buyerBadge: 'Verified Retailer',
-    location: 'Pune, Maharashtra',
-    timeAgo: '10 min ago',
-    status: 'new',
-    productTitle: 'Handwoven Bamboo Basket',
-    productPrice: '₹850',
-    productImage:
-      'https://images.unsplash.com/photo-1594736797933-d0e501ba2fe8?q=80&w=400&auto=format&fit=crop',
-    messageSnippet:
-      'Namaste! We love your bamboo basket. Can you make 50 pieces with customized braided jute handles for our Diwali exhibit?',
-    hasVoiceMessage: true,
-  },
-  {
-    id: 'inq-102',
-    buyerName: 'CraftConnect Store',
-    buyerBadge: 'Corporate Partner',
-    location: 'Mumbai, Maharashtra',
-    timeAgo: '1 hour ago',
-    status: 'custom',
-    productTitle: 'Terracotta Diya Set',
-    productPrice: '₹400 / set',
-    productImage:
-      'https://images.unsplash.com/photo-1606760227091-3dd870d97f1d?q=80&w=400&auto=format&fit=crop',
-    messageSnippet:
-      'Looking for 100 customized sets with natural gold-leaf highlights. Can you share a bulk quotation and dispatch timeline?',
-    hasVoiceMessage: false,
-  },
-  {
-    id: 'inq-103',
-    buyerName: 'Meera Home Interiors',
-    buyerBadge: 'Interior Studio',
-    location: 'Bengaluru, Karnataka',
-    timeAgo: 'Yesterday',
-    status: 'replied',
-    productTitle: 'Handwoven Bamboo Basket',
-    productPrice: '₹850',
-    productImage:
-      'https://images.unsplash.com/photo-1594736797933-d0e501ba2fe8?q=80&w=400&auto=format&fit=crop',
-    messageSnippet:
-      'Quotation sent: ₹37,500 for 50 custom pieces. Buyer reviewing escrow confirmation.',
-    hasVoiceMessage: true,
-  },
-];
+type InquiryFilter = 'all' | 'new' | 'read' | 'replied';
 
 export default function InquiriesScreen() {
   const router = useRouter();
   const [filter, setFilter] = useState<InquiryFilter>('all');
-  const [isAudioNarratorActive, setIsAudioNarratorActive] = useState(false);
+  const [inquiries, setInquiries] = useState<InquiryRecord[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
-  const filteredInquiries = INQUIRIES_DATA.filter((item) => {
+  const loadInquiries = useCallback(async (refreshing = false) => {
+    if (refreshing) setIsRefreshing(true);
+    else setIsLoading(true);
+    setErrorMessage('');
+    try {
+      const rows = await listArtisanInquiries();
+      setInquiries(rows);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Could not load inquiries.'
+      );
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadInquiries(false);
+    }, [loadInquiries])
+  );
+
+  const filteredInquiries = inquiries.filter((item) => {
     if (filter === 'all') return true;
     return item.status === filter;
   });
-
-  const handleOpenInquiry = (inq: InquiryItem) => {
-    router.push({
-      pathname: '/inquiries/[id]',
-      params: { id: inq.id },
-    } as any);
-  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
 
-      {/* Screen Header */}
       <ScreenHeader
         title="Inquiries"
-        subtitle="ARTISAN AI"
-        logoImageUrl="https://images.unsplash.com/photo-1606760227091-3dd870d97f1d?q=80&w=100&auto=format&fit=crop"
-        isVoicePlaying={isAudioNarratorActive}
-        onVoicePress={() => setIsAudioNarratorActive(!isAudioNarratorActive)}
+        subtitle="Buyer Messages"
+        showVoiceBtn={false}
       />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => void loadInquiries(true)}
+            tintColor={COLORS.primary}
+          />
+        }
       >
-        {/* Sub-header & Voice Readout Block */}
-        <VoiceNarratorBanner
-          title="Buyer Inquiries"
-          description="Respond to customer and retail interest."
-          isPlaying={isAudioNarratorActive}
-          onToggle={() => setIsAudioNarratorActive(!isAudioNarratorActive)}
-          narratorText="पूजा शर्मा यांनी ५० बांबू टोपल्यांसाठी चौकशी केली आहे..."
-        />
-
-        {/* Filter Pills Row */}
         <FilterTabs
           tabs={[
-            { key: 'all', label: 'All', count: 3 },
-            { key: 'new', label: 'New', count: 1 },
-            { key: 'custom', label: 'Custom Order', count: 1 },
-            { key: 'replied', label: 'Replied', count: 1 },
+            { key: 'all', label: 'All', count: inquiries.length },
+            {
+              key: 'new',
+              label: 'New',
+              count: inquiries.filter((i) => i.status === 'new').length,
+            },
+            {
+              key: 'read',
+              label: 'Read',
+              count: inquiries.filter((i) => i.status === 'read').length,
+            },
+            {
+              key: 'replied',
+              label: 'Replied',
+              count: inquiries.filter((i) => i.status === 'replied').length,
+            },
           ]}
           activeKey={filter}
           onSelect={(key) => setFilter(key as InquiryFilter)}
         />
 
-        {/* Inquiries List */}
-        <View style={styles.inquiriesList}>
-          {filteredInquiries.length === 0 ? (
-            <EmptyState
-              icon="message-outline"
-              title="No inquiries found"
-              description="New buyer and retailer messages will appear here."
-            />
-          ) : (
-            filteredInquiries.map((inq) => (
-              <Pressable
-                key={inq.id}
-                style={({ pressed }) => [styles.inquiryCard, pressed && styles.pressedScale]}
-                onPress={() => handleOpenInquiry(inq)}
-              >
-                {/* Top Row: Buyer info & Status */}
-                <View style={styles.inquiryHeader}>
-                  <View style={styles.buyerHeaderWrap}>
-                    <View style={styles.avatarCircle}>
-                      <Text style={styles.avatarText}>{inq.buyerName[0]}</Text>
-                    </View>
-                    <View>
-                      <View style={styles.buyerNameRow}>
-                        <Text style={styles.buyerNameText}>{inq.buyerName}</Text>
-                        <Text style={styles.timeAgoText}>• {inq.timeAgo}</Text>
-                      </View>
-                      <Text style={styles.buyerLocationText}>
-                        {inq.buyerBadge} • {inq.location}
-                      </Text>
-                    </View>
-                  </View>
+        {!!errorMessage && (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.errorText}>
+              {errorMessage}
+            </Text>
+            <Pressable style={styles.retryBtn} onPress={() => void loadInquiries(false)}>
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </Pressable>
+          </View>
+        )}
 
-                  <StatusBadge status={inq.status} variant="inquiry" />
-                </View>
-
-                {/* Product Snapshot Box */}
-                <View style={styles.productSnapshot}>
-                  <Image source={{ uri: inq.productImage }} style={styles.snapshotThumb} />
-                  <View style={styles.snapshotMeta}>
-                    <Text style={styles.snapshotTitle} numberOfLines={1}>
-                      {inq.productTitle}
+        {isLoading ? (
+          <View style={styles.centerBox}>
+            <ActivityIndicator size="large" color={COLORS.primary} />
+            <Text style={styles.mutedText}>Loading buyer inquiries…</Text>
+          </View>
+        ) : filteredInquiries.length === 0 ? (
+          <EmptyState
+            icon="message-text-outline"
+            title={filter === 'all' ? 'No inquiries yet' : `No ${filter} inquiries`}
+            description="When buyers contact you about an active craft listing, their messages appear privately here."
+          />
+        ) : (
+          filteredInquiries.map((inq) => (
+            <Pressable
+              key={inq.id}
+              style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+              onPress={() =>
+                router.push({
+                  pathname: '/inquiries/[id]',
+                  params: { id: inq.id },
+                } as any)
+              }
+            >
+              <View style={styles.cardTop}>
+                <View style={styles.buyerRow}>
+                  <View style={styles.avatar}>
+                    <Text style={styles.avatarText}>
+                      {(inq.customer_name || 'B').charAt(0).toUpperCase()}
                     </Text>
-                    <Text style={styles.snapshotPrice}>{inq.productPrice}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.buyerName}>{inq.customer_name || 'Buyer'}</Text>
+                    <Text style={styles.metaText}>
+                      {inq.product_title || 'Product inquiry'} • {formatInquiryTime(inq.created_at)}
+                    </Text>
                   </View>
                 </View>
 
-                {/* Message Snippet */}
-                <View style={styles.messageBox}>
-                  {inq.hasVoiceMessage && (
-                    <View style={styles.voiceNoteTag}>
-                      <MaterialCommunityIcons name="microphone" size={14} color={COLORS.primary} />
-                      <Text style={styles.voiceNoteTagText}>Spoken Audio Note</Text>
-                    </View>
-                  )}
-                  <Text style={styles.messageSnippetText} numberOfLines={2}>
-                    "{inq.messageSnippet}"
+                <StatusBadge
+                  status={inq.status}
+                  variant="inquiry"
+                  label={
+                    inq.status === 'new'
+                      ? 'New'
+                      : inq.status === 'replied'
+                        ? 'Replied'
+                        : 'Read'
+                  }
+                />
+              </View>
+
+              <Text style={styles.snippet} numberOfLines={3}>
+                {inq.message}
+              </Text>
+
+              {inq.artisan_reply && (
+                <View style={styles.replyPreview}>
+                  <MaterialCommunityIcons name="reply" size={14} color={COLORS.secondary} />
+                  <Text style={styles.replyPreviewText} numberOfLines={1}>
+                    You replied: {inq.artisan_reply}
                   </Text>
                 </View>
-
-                {/* Card Footer */}
-                <View style={styles.cardFooter}>
-                  <View style={styles.footerLeft}>
-                    <MaterialCommunityIcons name="chat-outline" size={16} color={COLORS.secondary} />
-                    <Text style={styles.footerResponseTag}>Instant Voice Response Available</Text>
-                  </View>
-
-                  <View style={styles.viewReplyBtn}>
-                    <Text style={styles.viewReplyText}>View &amp; Reply</Text>
-                    <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.primary} />
-                  </View>
-                </View>
-              </Pressable>
-            ))
-          )}
-        </View>
+              )}
+            </Pressable>
+          ))
+        )}
       </ScrollView>
 
-      {/* Bottom Nav Integration */}
       <ArtisanBottomNav activeTab="messages" />
     </SafeAreaView>
   );
@@ -227,155 +192,62 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
   },
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 110,
-    gap: 14,
+  scrollContent: { padding: 16, paddingBottom: 110, gap: 12 },
+  errorBox: {
+    backgroundColor: COLORS.errorSoft,
+    borderRadius: 14,
+    padding: 14,
+    gap: 8,
   },
-  inquiriesList: {
-    gap: 12,
+  errorText: { fontSize: 13, color: COLORS.error },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 16,
+    backgroundColor: COLORS.surface,
   },
-  inquiryCard: {
-    backgroundColor: '#FFFFFF',
+  retryBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.error },
+  centerBox: { paddingVertical: 48, alignItems: 'center', gap: 10 },
+  mutedText: { fontSize: 13, color: COLORS.textSecondary },
+  card: {
+    backgroundColor: COLORS.surface,
     borderRadius: 18,
-    padding: 16,
-    gap: 12,
-    shadowColor: '#2B1E16',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
+    padding: 14,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
   },
-  inquiryHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-  },
-  buyerHeaderWrap: {
+  cardTop: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 10,
-    flex: 1,
   },
-  avatarCircle: {
+  buyerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  avatar: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#BEE8DC',
+    backgroundColor: COLORS.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.secondary,
-  },
-  buyerNameRow: {
+  avatarText: { fontSize: 16, fontWeight: '700', color: COLORS.primary },
+  buyerName: { fontSize: 15, fontWeight: '700', color: COLORS.text },
+  metaText: { fontSize: 12, color: COLORS.textSecondary },
+  snippet: { fontSize: 14, color: COLORS.text, lineHeight: 20 },
+  replyPreview: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    backgroundColor: COLORS.secondarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
   },
-  buyerNameText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  timeAgoText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-  },
-  buyerLocationText: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-  },
-  productSnapshot: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#FFF8F5',
-    padding: 8,
-    borderRadius: 12,
-  },
-  snapshotThumb: {
-    width: 46,
-    height: 46,
-    borderRadius: 8,
-  },
-  snapshotMeta: {
-    flex: 1,
-  },
-  snapshotTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  snapshotPrice: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.primary,
-    marginTop: 1,
-  },
-  messageBox: {
-    backgroundColor: '#FFF1EA',
-    padding: 12,
-    borderRadius: 12,
-    gap: 6,
-  },
-  voiceNoteTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    alignSelf: 'flex-start',
-    backgroundColor: '#FCE3D6',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  voiceNoteTagText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
-  messageSnippetText: {
-    fontSize: 13,
-    fontStyle: 'italic',
-    color: COLORS.text,
-    lineHeight: 18,
-  },
-  cardFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 6,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(222, 192, 183, 0.3)',
-  },
-  footerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  footerResponseTag: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.secondary,
-  },
-  viewReplyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  viewReplyText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
-  pressedScale: {
-    transform: [{ scale: 0.99 }],
-  },
-  pressedState: {
-    opacity: 0.7,
-  },
+  replyPreviewText: { flex: 1, fontSize: 12, fontWeight: '600', color: COLORS.secondary },
+  pressed: { opacity: 0.85 },
 });
