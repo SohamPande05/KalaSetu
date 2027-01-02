@@ -49,7 +49,7 @@ def transcribe_audio(
                 "language_code": language_code,
             },
             files={"file": (f"voice.{extension}", audio, audio_mime_type)},
-            timeout=60,
+            timeout=settings.provider_timeout_seconds,
         )
         response.raise_for_status()
         payload = response.json()

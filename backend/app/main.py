@@ -1,19 +1,25 @@
 import logging
+import time
 from io import BytesIO
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
 from .auth import require_supabase_user
 from .providers import ProviderConfigurationError, ProviderError, digitalize_product
+from .rate_limit import SlidingWindowRateLimiter
 from .schemas import ProductDraft
 from .settings import settings
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="KalaSetu API", version="0.1.0")
+if settings.environment.lower() == "production" and "*" in settings.cors_origins_list:
+    logger.warning("CORS_ALLOWED_ORIGINS contains '*' in production; restrict to known origins.")
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -21,6 +27,34 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+digitalize_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.rate_limit_requests,
+    window_seconds=settings.rate_limit_window_seconds,
+)
+
+
+@app.middleware("http")
+async def security_and_access_log_middleware(request: Request, call_next):
+    started = time.monotonic()
+    response = await call_next(request)
+    duration_ms = int((time.monotonic() - started) * 1000)
+
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+
+    # Log only safe operational metadata (never headers, tokens, bodies, or media).
+    logger.info(
+        "%s %s -> %s (%dms)",
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+    )
+    return response
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -129,13 +163,38 @@ def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/health/ready")
+def readiness_check() -> dict[str, object]:
+    """Operational readiness probe returning booleans only (never secrets)."""
+    supabase_ok = bool(settings.supabase_url and settings.supabase_anon_key)
+    sarvam_ok = bool(settings.sarvam_api_key)
+    gemini_ok = bool(settings.gemini_api_key)
+    return {
+        "status": "ready" if (supabase_ok and sarvam_ok and gemini_ok) else "degraded",
+        "environment": settings.environment,
+        "checks": {
+            "supabase_configured": supabase_ok,
+            "sarvam_configured": sarvam_ok,
+            "gemini_configured": gemini_ok,
+        },
+    }
+
+
 @app.post("/api/v1/products/digitalize", response_model=ProductDraft)
 async def digitalize(
     image: UploadFile = File(...),
     audio: UploadFile = File(...),
     language_code: str = Form("unknown"),
-    _user_id: str = Depends(require_supabase_user),
+    user_id: str = Depends(require_supabase_user),
 ) -> ProductDraft:
+    allowed, retry_after = digitalize_rate_limiter.check(user_id)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many AI draft requests. Please wait a moment and try again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     if language_code not in SUPPORTED_LANGUAGES:
         raise HTTPException(status_code=422, detail="Unsupported language_code.")
 

@@ -7,7 +7,7 @@ from PIL import Image
 import pytest
 
 from app.auth import require_supabase_user
-from app.main import MAX_AUDIO_BYTES, app
+from app.main import MAX_AUDIO_BYTES, app, digitalize_rate_limiter
 from app.providers import ProviderConfigurationError, ProviderError
 from app.settings import settings
 
@@ -17,8 +17,10 @@ VALID_M4A = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00"
 
 @pytest.fixture
 def authenticated_client():
+    digitalize_rate_limiter.reset()
     app.dependency_overrides[require_supabase_user] = lambda: "test-user"
     yield client
+    digitalize_rate_limiter.reset()
     app.dependency_overrides.clear()
 
 
@@ -173,6 +175,65 @@ def test_cors_preflight_allows_expo_web_origin() -> None:
 
     assert response.status_code == 200
     assert response.headers.get("access-control-allow-origin") == "http://localhost:8081"
+
+
+def test_readiness_check_returns_boolean_flags_without_secrets(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "supabase_url", "https://example.supabase.co")
+    monkeypatch.setattr(settings, "supabase_anon_key", "secret-anon-value")
+    monkeypatch.setattr(settings, "sarvam_api_key", "")
+    monkeypatch.setattr(settings, "gemini_api_key", "secret-gemini-value")
+
+    response = client.get("/health/ready")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "degraded"
+    assert payload["checks"] == {
+        "supabase_configured": True,
+        "sarvam_configured": False,
+        "gemini_configured": True,
+    }
+    assert "secret-anon-value" not in response.text
+    assert "secret-gemini-value" not in response.text
+
+
+def test_security_headers_are_set(authenticated_client) -> None:
+    response = authenticated_client.get("/health")
+    assert response.headers.get("x-content-type-options") == "nosniff"
+    assert response.headers.get("x-frame-options") == "DENY"
+    assert response.headers.get("referrer-policy") == "no-referrer"
+
+
+def test_digitalize_enforces_rate_limit(monkeypatch, authenticated_client) -> None:
+    monkeypatch.setattr(digitalize_rate_limiter, "max_requests", 1)
+    monkeypatch.setattr(digitalize_rate_limiter, "window_seconds", 60)
+    monkeypatch.setattr(
+        "app.main.digitalize_product",
+        lambda *args: {
+            "title": "Basket",
+            "title_native": "",
+            "category": "Home decor",
+            "materials": [],
+            "description": "",
+            "craft_story": "",
+            "technique": "",
+            "dimensions": "",
+            "care_instructions": "",
+            "transcript": "test",
+            "detected_language": "en-IN",
+        },
+    )
+    files = {
+        "image": ("craft.jpg", make_jpeg(), "image/jpeg"),
+        "audio": ("voice.m4a", VALID_M4A, "audio/mp4"),
+    }
+
+    first = authenticated_client.post("/api/v1/products/digitalize", files=files)
+    second = authenticated_client.post("/api/v1/products/digitalize", files=files)
+
+    assert first.status_code == 200
+    assert first.headers.get("cache-control") == "no-store"
+    assert second.status_code == 429
+    assert second.headers.get("retry-after") is not None
 
 
 def test_supabase_user_verification_returns_user_id(monkeypatch) -> None:

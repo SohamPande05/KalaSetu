@@ -59,19 +59,19 @@ export function getVoiceLanguageLabel(code: string): string {
 }
 
 export function getApiBaseUrl(): string {
+  const raw = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (raw) {
+    return raw.replace(/\/+$/, '');
+  }
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     const host = window.location.hostname;
     if (host === 'localhost' || host === '127.0.0.1') {
       return `http://${host}:8000`;
     }
   }
-  const raw = process.env.EXPO_PUBLIC_API_URL?.trim();
-  if (!raw) {
-    throw new Error(
-      'Missing EXPO_PUBLIC_API_URL in your root .env file. Set it to your FastAPI server URL (for example http://127.0.0.1:8000).'
-    );
-  }
-  return raw.replace(/\/+$/, '');
+  throw new Error(
+    'Missing EXPO_PUBLIC_API_URL in your root .env file. Set it to your FastAPI server URL (for example http://127.0.0.1:8000).'
+  );
 }
 
 function isStringArray(value: unknown): value is string[] {
