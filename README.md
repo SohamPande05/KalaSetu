@@ -135,3 +135,40 @@ KalaSetu Home
                 ▼
           Customer Experience
 ```
+
+---
+
+## 🤝 Team Contributions & Live Project Status
+
+> **Last updated at commit:** `b06fdaa` (`main`) • Full handoff details: [`docs/17-project-status-and-handoff.md`](./docs/17-project-status-and-handoff.md)
+
+### Visual Build Map (Who Built What)
+
+```mermaid
+flowchart LR
+    A["1. App UI & Architecture Docs<br/>(Ashutosh Panchal)"] --> B["2. Supabase Auth, Backend & Media<br/>(Soham Pande)"]
+    B --> C["3. SDK 58, Google OAuth & Customer Flow<br/>(Ashutosh Panchal)"]
+    C --> D["4. Docker, CI & Steps 5-9 Pipeline<br/>(Soham Pande)"]
+    D --> E["5. Live Passport, Auth Recovery & Fixes<br/>(Ashutosh Panchal)"]
+```
+
+### Completed Work by Team Member
+
+| Area | Status | Built By | Key Deliverables |
+|---|---|---|---|
+| **App UI, Design System & Docs (`docs/01`–`16`)** | 🟢 Done | **Ashutosh Panchal** | Expo Router screens, Craft design palette, architecture, DB, API & security specs |
+| **FastAPI AI Backend & SQL Hardening** | 🟢 Done | **Soham Pande** | `backend/` JWT auth, Sarvam + Gemini draft pipeline, `step-1` / `step-3` / `step-4` SQL patches |
+| **Real Photo & Voice Capture** | 🟢 Done | **Soham Pande** | `expo-image-picker` (≤4 photos) & `expo-audio` playback/retake (`add.tsx`, `voice-record.tsx`) |
+| **Email Auth, Google OAuth & Password Recovery** | 🟢 Done | **Soham Pande** & **Ashutosh Panchal** | Email/password signup + Brevo confirmation, Google OAuth, Forgot Password (`auth-helpers.ts`), role-mismatch sign-out |
+| **Artisan Onboarding, Craft Passport & Home** | 🟢 Done | **Ashutosh Panchal** | Editable name/phone + `avatars` upload, live Supabase `profile.tsx` & `home.tsx`, `(artisan)/_layout.tsx` guard |
+| **Docker, Node 26 Lock & GitHub Actions CI** | 🟢 Done | **Soham Pande** | `backend/Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml` (`tsc` + `pytest`) |
+| **AI Listing, Persistence & Fair Pricing (Steps 5–7)** | 🟢 Done | **Soham Pande** | `digitalize.ts`, `products.ts` (draft-first + signed URLs), `pricing.ts` cost-based baseline, `step-6` SQL |
+| **Buyer Catalog & Unicode Search (Step 8)** | 🟢 Done | **Soham Pande** | `/catalog` & `/catalog/[id]`, category/state filters, English & Indic search, `step-8` SQL |
+| **Buyer Inquiries & Artisan Inbox (Step 9)** | 🟢 Done | **Soham Pande** | `inquiries.ts`, `messages.tsx`, `inquiries/[id].tsx`, `customer-account.tsx` ("My Inquiries"), `step-9` SQL |
+| **Web SSR / Android `FormData` Fixes** | 🟢 Done | **Ashutosh Panchal** | `app.json` (`"output": "single"`, Android package), native `arrayBuffer` upload & `localhost` routing |
+| **Quotes & Orders Fulfillment Screens** | 🟡 Prototype | **Ashutosh Panchal** | UI screens built (`inquiries/create-quote.tsx`, `orders/*`); Supabase wiring pending |
+
+### 🔄 Team Sync Rule (Update Before Pushing)
+
+Every contributor updating `main` should append/update their row above and note any new SQL or `.env` changes in [`docs/17-project-status-and-handoff.md`](./docs/17-project-status-and-handoff.md) so the next teammate pulling `main` sees the exact state immediately.
+

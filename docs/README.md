@@ -37,3 +37,4 @@ Please review the documents in the following order:
 14. [14-Cost Analysis](./14-cost-analysis.md) - Projected infrastructure expenses.
 15. [15-Implementation Roadmap](./15-implementation-roadmap.md) - Step-by-step development sequence.
 16. [16-Decision Log](./16-decision-log.md) - Record of major technical and product choices.
+17. [17-Project Status & Team Handoff](./17-project-status-and-handoff.md) - Live completion log by contributor, database baseline, and team handoff workflow.
