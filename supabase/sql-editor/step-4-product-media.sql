@@ -59,6 +59,7 @@ alter table public.products
   add column if not exists voice_story_path text;
 
 -- A restrictive guard also constrains any existing permissive Storage policies.
+drop policy if exists product_media_owner_guard on storage.objects;
 create policy product_media_owner_guard
 on storage.objects
 as restrictive
@@ -73,6 +74,7 @@ with check (
   or (storage.foldername(name))[1] = (select auth.uid()::text)
 );
 
+drop policy if exists product_images_owner_select on storage.objects;
 create policy product_images_owner_select
 on storage.objects
 for select
@@ -82,6 +84,7 @@ using (
   and (storage.foldername(name))[1] = (select auth.uid()::text)
 );
 
+drop policy if exists product_images_owner_insert on storage.objects;
 create policy product_images_owner_insert
 on storage.objects
 for insert
@@ -91,6 +94,7 @@ with check (
   and (storage.foldername(name))[1] = (select auth.uid()::text)
 );
 
+drop policy if exists product_images_owner_update on storage.objects;
 create policy product_images_owner_update
 on storage.objects
 for update
@@ -104,6 +108,7 @@ with check (
   and (storage.foldername(name))[1] = (select auth.uid()::text)
 );
 
+drop policy if exists product_images_owner_delete on storage.objects;
 create policy product_images_owner_delete
 on storage.objects
 for delete
@@ -113,6 +118,7 @@ using (
   and (storage.foldername(name))[1] = (select auth.uid()::text)
 );
 
+drop policy if exists product_audio_owner_select on storage.objects;
 create policy product_audio_owner_select
 on storage.objects
 for select
@@ -122,6 +128,7 @@ using (
   and (storage.foldername(name))[1] = (select auth.uid()::text)
 );
 
+drop policy if exists product_audio_owner_insert on storage.objects;
 create policy product_audio_owner_insert
 on storage.objects
 for insert
@@ -131,6 +138,7 @@ with check (
   and (storage.foldername(name))[1] = (select auth.uid()::text)
 );
 
+drop policy if exists product_audio_owner_update on storage.objects;
 create policy product_audio_owner_update
 on storage.objects
 for update
@@ -144,6 +152,7 @@ with check (
   and (storage.foldername(name))[1] = (select auth.uid()::text)
 );
 
+drop policy if exists product_audio_owner_delete on storage.objects;
 create policy product_audio_owner_delete
 on storage.objects
 for delete

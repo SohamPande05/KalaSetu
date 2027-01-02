@@ -1,120 +1,67 @@
-import React, { useState, useRef } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  ScrollView,
-  SafeAreaView,
-  Platform,
-  StatusBar,
-  Animated,
-  Modal,
+  ActivityIndicator,
   Alert,
+  Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import ArtisanBottomNav from '@/components/artisan-bottom-nav';
-import { FilterTabs, StatusBadge, EmptyState } from '@/components/ui';
+import { EmptyState, FilterTabs, StatusBadge } from '@/components/ui';
+import {
+  deleteProduct,
+  formatProductPrice,
+  listMyProducts,
+  updateProductStatus,
+  type SavedProduct,
+} from '@/lib/products';
 
 type FilterType = 'all' | 'active' | 'drafts';
-
-interface ProductItem {
-  id: string;
-  title: string;
-  price: string;
-  status: 'active' | 'draft';
-  views: number;
-  inquiries: number;
-  imageUrl: string;
-  audioLanguage: string;
-  category: string;
-}
-
-const INITIAL_PRODUCTS: ProductItem[] = [
-  {
-    id: 'prod-1',
-    title: 'Handwoven Bamboo Basket',
-    price: '₹700 – ₹900',
-    status: 'active',
-    views: 12,
-    inquiries: 3,
-    imageUrl: 'https://images.unsplash.com/photo-1594736797933-d0e501ba2fe8?q=80&w=600&auto=format&fit=crop',
-    audioLanguage: 'Hindi / मराठी',
-    category: 'Home Decor • Traditional Utility',
-  },
-  {
-    id: 'prod-2',
-    title: 'Terracotta Diya Set',
-    price: '₹350 – ₹500',
-    status: 'active',
-    views: 8,
-    inquiries: 1,
-    imageUrl: 'https://images.unsplash.com/photo-1606760227091-3dd870d97f1d?q=80&w=600&auto=format&fit=crop',
-    audioLanguage: 'Hindi / मराठी',
-    category: 'Festive Clayware • Hand-Fired',
-  },
-  {
-    id: 'prod-3',
-    title: 'Bamboo Storage Vessel',
-    price: '₹1,200',
-    status: 'draft',
-    views: 0,
-    inquiries: 0,
-    imageUrl: 'https://images.unsplash.com/photo-1611652022419-a9419f74343d?q=80&w=600&auto=format&fit=crop',
-    audioLanguage: 'Hindi',
-    category: 'Storage • Wild River Bamboo',
-  },
-];
 
 export default function MyProductsScreen() {
   const router = useRouter();
   const [filter, setFilter] = useState<FilterType>('all');
-  const [products, setProducts] = useState<ProductItem[]>(INITIAL_PRODUCTS);
-  const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
-  const [isVoiceListening, setIsVoiceListening] = useState(false);
-  const [voiceToastText, setVoiceToastText] = useState('');
-  const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
+  const [products, setProducts] = useState<SavedProduct[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [selectedProduct, setSelectedProduct] = useState<SavedProduct | null>(null);
   const [optionsModalVisible, setOptionsModalVisible] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
 
-  // Pulse animation for mic
-  const micPulseAnim = useRef(new Animated.Value(1)).current;
-
-  const toggleVoiceAssistant = () => {
-    if (isVoiceListening) {
-      setIsVoiceListening(false);
-      setVoiceToastText('');
-    } else {
-      setIsVoiceListening(true);
-      setVoiceToastText('Listening in मराठी... "बांबू टोपल्या दाखवा" (Show bamboo baskets)');
-      
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(micPulseAnim, { toValue: 1.15, duration: 400, useNativeDriver: true }),
-          Animated.timing(micPulseAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
-        ])
-      ).start();
-
-      setTimeout(() => {
-        setIsVoiceListening(false);
-        setVoiceToastText('');
-        micPulseAnim.setValue(1);
-      }, 3500);
+  const loadProducts = useCallback(async (showRefreshSpinner = false) => {
+    if (showRefreshSpinner) setIsRefreshing(true);
+    else setIsLoading(true);
+    setErrorMessage('');
+    try {
+      const rows = await listMyProducts();
+      setProducts(rows);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Could not load your products.'
+      );
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
     }
-  };
+  }, []);
 
-  const toggleAudio = (id: string) => {
-    if (playingAudioId === id) {
-      setPlayingAudioId(null);
-    } else {
-      setPlayingAudioId(id);
-      setTimeout(() => {
-        setPlayingAudioId(null);
-      }, 4000);
-    }
-  };
+  useFocusEffect(
+    useCallback(() => {
+      void loadProducts(false);
+    }, [loadProducts])
+  );
 
   const filteredProducts = products.filter((p) => {
     if (filter === 'active') return p.status === 'active';
@@ -122,42 +69,61 @@ export default function MyProductsScreen() {
     return true;
   });
 
-  const openOptions = (product: ProductItem) => {
+  const openOptions = (product: SavedProduct) => {
     setSelectedProduct(product);
     setOptionsModalVisible(true);
   };
 
-  const toggleProductStatus = () => {
-    if (!selectedProduct) return;
-    setProducts((prev) =>
-      prev.map((p) =>
-        p.id === selectedProduct.id
-          ? { ...p, status: p.status === 'active' ? 'draft' : 'active' }
-          : p
-      )
-    );
-    setOptionsModalVisible(false);
-    Alert.alert(
-      'Status Updated',
-      `"${selectedProduct.title}" is now ${selectedProduct.status === 'active' ? 'saved as Draft' : 'Active and visible to buyers'}.`
-    );
+  const handleToggleStatus = async () => {
+    if (!selectedProduct || isMutating) return;
+    const nextStatus = selectedProduct.status === 'active' ? 'draft' : 'active';
+    setIsMutating(true);
+    try {
+      await updateProductStatus(selectedProduct.id, nextStatus);
+      setProducts((prev) =>
+        prev.map((p) => (p.id === selectedProduct.id ? { ...p, status: nextStatus } : p))
+      );
+      setOptionsModalVisible(false);
+    } catch (error) {
+      Alert.alert(
+        'Could not update status',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  const handleDeleteProduct = () => {
+  const handleDelete = async () => {
+    if (!selectedProduct || isMutating) return;
+    const target = selectedProduct;
+    setIsMutating(true);
+    try {
+      await deleteProduct(target);
+      setProducts((prev) => prev.filter((p) => p.id !== target.id));
+      setOptionsModalVisible(false);
+    } catch (error) {
+      Alert.alert(
+        'Could not delete product',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const confirmDelete = () => {
     if (!selectedProduct) return;
+    if (Platform.OS === 'web') {
+      void handleDelete();
+      return;
+    }
     Alert.alert(
       'Delete Product',
-      `Are you sure you want to remove "${selectedProduct.title}" from your catalog?`,
+      `Remove "${selectedProduct.title}" from your catalog?`,
       [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            setProducts((prev) => prev.filter((p) => p.id !== selectedProduct.id));
-            setOptionsModalVisible(false);
-          },
-        },
+        { text: 'Delete', style: 'destructive', onPress: () => void handleDelete() },
       ]
     );
   };
@@ -166,7 +132,6 @@ export default function MyProductsScreen() {
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
 
-      {/* Top Header */}
       <View style={styles.topHeader}>
         <View style={styles.brandRow}>
           <View style={styles.logoBadge}>
@@ -183,44 +148,30 @@ export default function MyProductsScreen() {
           </View>
         </View>
 
-        <View style={styles.headerActions}>
-          <Pressable 
-            style={[styles.headerIconBtn, isVoiceListening && styles.headerIconBtnActive]} 
-            onPress={toggleVoiceAssistant}
-          >
-            <MaterialCommunityIcons 
-              name={isVoiceListening ? "waveform" : "microphone"} 
-              size={22} 
-              color={isVoiceListening ? COLORS.primary : COLORS.textSecondary} 
-            />
-          </Pressable>
-          <Pressable style={styles.avatarBtn} onPress={() => router.push('/profile')}>
-            <MaterialCommunityIcons name="account" size={20} color={COLORS.white} />
-          </Pressable>
-        </View>
+        <Pressable style={styles.avatarBtn} onPress={() => router.push('/profile')}>
+          <MaterialCommunityIcons name="account" size={20} color={COLORS.white} />
+        </Pressable>
       </View>
 
-      {/* Voice Assistant Toast Banner */}
-      {isVoiceListening && (
-        <View style={styles.voiceToast}>
-          <MaterialCommunityIcons name="record-rec" size={20} color={COLORS.primary} />
-          <Text style={styles.voiceToastMessage}>{voiceToastText}</Text>
-        </View>
-      )}
-
-      <ScrollView 
-        style={styles.scrollView} 
+      <ScrollView
+        style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => void loadProducts(true)}
+            tintColor={COLORS.primary}
+          />
+        }
       >
-        {/* Page Title & Add Product Button */}
         <View style={styles.pageTitleRow}>
           <View style={styles.titleTextContainer}>
             <Text style={styles.pageTitle}>My Products</Text>
-            <Text style={styles.pageSubtitle}>Your digital collection of crafts</Text>
+            <Text style={styles.pageSubtitle}>Saved drafts and live listings</Text>
           </View>
 
-          <Pressable 
+          <Pressable
             style={({ pressed }) => [styles.addBtn, pressed && styles.btnPressed]}
             onPress={() => router.push('/products/add')}
           >
@@ -229,26 +180,6 @@ export default function MyProductsScreen() {
           </Pressable>
         </View>
 
-        {/* Voice Assistance Quick Banner */}
-        <View style={styles.voiceBanner}>
-          <View style={styles.voiceBannerIconContainer}>
-            <MaterialCommunityIcons name="account-voice" size={22} color={COLORS.primary} />
-          </View>
-          <View style={styles.voiceBannerText}>
-            <Text style={styles.voiceBannerTitle}>बोलकर माहिती बदला (Voice Assist)</Text>
-            <Text style={styles.voiceBannerSub}>Tap mic to speak about any product</Text>
-          </View>
-          <Animated.View style={{ transform: [{ scale: micPulseAnim }] }}>
-            <Pressable 
-              style={[styles.voiceBannerMicBtn, isVoiceListening && { backgroundColor: COLORS.tertiary }]}
-              onPress={toggleVoiceAssistant}
-            >
-              <MaterialCommunityIcons name="microphone" size={20} color={COLORS.white} />
-            </Pressable>
-          </Animated.View>
-        </View>
-
-        {/* Filter Chips */}
         <View style={{ marginBottom: 16 }}>
           <FilterTabs
             tabs={[
@@ -269,156 +200,147 @@ export default function MyProductsScreen() {
           />
         </View>
 
-        {/* Product List */}
-        {filteredProducts.length === 0 ? (
+        {!!errorMessage && (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.errorText}>
+              {errorMessage}
+            </Text>
+            <Pressable style={styles.retryBtn} onPress={() => void loadProducts(false)}>
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </Pressable>
+          </View>
+        )}
+
+        {isLoading ? (
+          <View style={styles.loadingWrap}>
+            <ActivityIndicator size="large" color={COLORS.primary} />
+            <Text style={styles.loadingText}>Loading your products…</Text>
+          </View>
+        ) : filteredProducts.length === 0 ? (
           <EmptyState
             icon="package-variant"
-            title="No products found"
-            description="Add a new craft listing to start receiving buyer inquiries."
-            actionLabel="+ Add First Product"
+            title={filter === 'all' ? 'No products yet' : `No ${filter} products`}
+            description="Capture a craft photo and voice story to create your first saved draft."
+            actionLabel="+ Add Product"
             onAction={() => router.push('/products/add')}
           />
         ) : (
           filteredProducts.map((product) => {
-            const isPlaying = playingAudioId === product.id;
+            const coverUri = product.images[0]?.signed_url ?? null;
             return (
-              <View key={product.id} style={styles.productCard}>
-                {/* Card Header (Status + More Options) */}
+              <Pressable
+                key={product.id}
+                style={({ pressed }) => [styles.productCard, pressed && styles.btnPressed]}
+                onPress={() =>
+                  router.push({
+                    pathname: '/products/[id]',
+                    params: { id: product.id },
+                  } as any)
+                }
+              >
                 <View style={styles.cardHeader}>
                   <StatusBadge
-                    status={product.status}
+                    status={product.status === 'active' ? 'active' : 'draft'}
                     variant="product"
-                    label={product.status === 'active' ? 'Active' : 'Draft • Unpublished'}
+                    label={
+                      product.status === 'active'
+                        ? 'Active'
+                        : product.status === 'sold_out'
+                          ? 'Sold Out'
+                          : 'Draft • Private'
+                    }
                   />
-
-                  <Pressable 
-                    style={styles.moreBtn} 
+                  <Pressable
+                    hitSlop={8}
+                    style={styles.moreBtn}
                     onPress={() => openOptions(product)}
                   >
                     <MaterialCommunityIcons name="dots-horizontal" size={20} color={COLORS.textMuted} />
                   </Pressable>
                 </View>
 
-                {/* Main Product Info (Image + Details) */}
                 <View style={styles.cardBody}>
-                  <Image source={{ uri: product.imageUrl }} style={styles.productImage} />
-                  
-                  <View style={styles.productDetails}>
-                    <Text style={styles.productCategory}>{product.category}</Text>
-                    <Text style={styles.productTitle} numberOfLines={1}>{product.title}</Text>
-                    <Text style={styles.productPrice}>{product.price}</Text>
-
-                    {/* Engagement Metrics */}
-                    <View style={styles.metricsRow}>
-                      <View style={styles.metricItem}>
-                        <MaterialCommunityIcons name="eye-outline" size={15} color={COLORS.sage} />
-                        <Text style={styles.metricText}>{product.views} views</Text>
-                      </View>
-                      <View style={styles.metricItem}>
-                        <MaterialCommunityIcons name="message-text-outline" size={15} color={COLORS.primary} />
-                        <Text style={styles.metricText}>{product.inquiries} inquiries</Text>
-                      </View>
+                  {coverUri ? (
+                    <Image source={{ uri: coverUri }} style={styles.productImage} contentFit="cover" />
+                  ) : (
+                    <View style={[styles.productImage, styles.imagePlaceholder]}>
+                      <MaterialCommunityIcons name="image-outline" size={28} color={COLORS.textMuted} />
                     </View>
+                  )}
+
+                  <View style={styles.productDetails}>
+                    <Text style={styles.productCategory}>{product.category_name}</Text>
+                    <Text style={styles.productTitle} numberOfLines={2}>
+                      {product.title}
+                    </Text>
+                    <Text style={styles.productPrice}>
+                      {formatProductPrice(product.price_min, product.price_max)}
+                    </Text>
+                    {product.voice_story_path && (
+                      <View style={styles.voiceBadge}>
+                        <MaterialCommunityIcons name="microphone" size={13} color={COLORS.secondary} />
+                        <Text style={styles.voiceBadgeText}>Voice story saved</Text>
+                      </View>
+                    )}
                   </View>
                 </View>
-
-                {/* Card Footer (Audio Story Pill + View Details) */}
-                <View style={styles.cardFooter}>
-                  <Pressable 
-                    style={[styles.audioBtn, isPlaying && styles.audioBtnActive]}
-                    onPress={() => toggleAudio(product.id)}
-                  >
-                    <View style={styles.audioIconCircle}>
-                      <MaterialCommunityIcons 
-                        name={isPlaying ? "pause" : "volume-high"} 
-                        size={16} 
-                        color={COLORS.primary} 
-                      />
-                    </View>
-                    <Text style={styles.audioBtnText}>
-                      {isPlaying ? 'आवाज सुरू आहे (Playing...)' : `Hear ${product.audioLanguage}`}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable 
-                    style={styles.viewProductBtn}
-                    onPress={() => router.push(`/products/${product.id}` as any)}
-                  >
-                    <Text style={styles.viewProductText}>View Product</Text>
-                    <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.primary} />
-                  </Pressable>
-                </View>
-              </View>
+              </Pressable>
             );
           })
         )}
       </ScrollView>
 
-      {/* Options Action Sheet Modal */}
       <Modal
         visible={optionsModalVisible}
         transparent
         animationType="fade"
         onRequestClose={() => setOptionsModalVisible(false)}
       >
-        <Pressable 
+        <Pressable
           style={styles.modalOverlay}
-          onPress={() => setOptionsModalVisible(false)}
+          onPress={() => !isMutating && setOptionsModalVisible(false)}
         >
-          <View style={styles.modalContent}>
-            <View style={styles.modalHandle} />
-            <Text style={styles.modalTitle}>{selectedProduct?.title}</Text>
-            
-            <Pressable 
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle} numberOfLines={1}>
+              {selectedProduct?.title}
+            </Text>
+            <Pressable
+              disabled={isMutating}
               style={styles.modalOption}
-              onPress={() => {
-                setOptionsModalVisible(false);
-                if (selectedProduct) {
-                  router.push(`/products/${selectedProduct.id}` as any);
-                }
-              }}
+              onPress={() => void handleToggleStatus()}
             >
-              <MaterialCommunityIcons name="file-document-edit-outline" size={22} color={COLORS.text} />
-              <Text style={styles.modalOptionText}>View / Edit Details</Text>
-            </Pressable>
-
-            <Pressable 
-              style={styles.modalOption}
-              onPress={toggleProductStatus}
-            >
-              <MaterialCommunityIcons 
-                name={selectedProduct?.status === 'active' ? "pause-circle-outline" : "play-circle-outline"} 
-                size={22} 
-                color={COLORS.text} 
+              <MaterialCommunityIcons
+                name={selectedProduct?.status === 'active' ? 'eye-off-outline' : 'publish'}
+                size={20}
+                color={COLORS.secondary}
               />
               <Text style={styles.modalOptionText}>
-                {selectedProduct?.status === 'active' ? 'Mark as Draft (Hide from Buyers)' : 'Publish as Active'}
+                {selectedProduct?.status === 'active'
+                  ? 'Move back to Draft'
+                  : 'Publish to buyers'}
               </Text>
             </Pressable>
-
-            <Pressable 
+            <Pressable
+              disabled={isMutating}
               style={styles.modalOption}
-              onPress={() => {
-                setOptionsModalVisible(false);
-                Alert.alert('Share Craft', `Share link for "${selectedProduct?.title}" copied to clipboard!`);
-              }}
+              onPress={confirmDelete}
             >
-              <MaterialCommunityIcons name="share-variant-outline" size={22} color={COLORS.text} />
-              <Text style={styles.modalOptionText}>Share via WhatsApp</Text>
+              <MaterialCommunityIcons name="trash-can-outline" size={20} color={COLORS.error} />
+              <Text style={[styles.modalOptionText, { color: COLORS.error }]}>
+                Delete product
+              </Text>
             </Pressable>
-
-            <Pressable 
-              style={[styles.modalOption, { borderBottomWidth: 0 }]}
-              onPress={handleDeleteProduct}
+            <Pressable
+              disabled={isMutating}
+              style={styles.modalCancel}
+              onPress={() => setOptionsModalVisible(false)}
             >
-              <MaterialCommunityIcons name="trash-can-outline" size={22} color={COLORS.error} />
-              <Text style={[styles.modalOptionText, { color: COLORS.error }]}>Delete Product</Text>
+              <Text style={styles.modalCancelText}>Cancel</Text>
             </Pressable>
-          </View>
+          </Pressable>
         </Pressable>
       </Modal>
 
-      {/* Persistent Bottom Navigation */}
       <ArtisanBottomNav activeTab="products" />
     </SafeAreaView>
   );
@@ -434,122 +356,51 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderLight,
+    backgroundColor: COLORS.background,
   },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   logoBadge: {
-    width: 38,
-    height: 38,
+    width: 36,
+    height: 36,
     borderRadius: 12,
     backgroundColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: COLORS.primary,
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 3,
   },
-  brandTextRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  brandTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
+  brandTextRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  brandTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text },
   studioPill: {
-    backgroundColor: COLORS.secondarySoft,
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 6,
-  },
-  studioText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.sage,
-    textTransform: 'uppercase',
-  },
-  brandSub: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  headerIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: COLORS.surfaceCard,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerIconBtnActive: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 10,
     backgroundColor: COLORS.primarySoft,
   },
+  studioText: { fontSize: 10, fontWeight: '700', color: COLORS.primary },
+  brandSub: { fontSize: 11, color: COLORS.textSecondary },
   avatarBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: COLORS.primary,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.secondary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  voiceToast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
-  },
-  voiceToastMessage: {
-    fontSize: 13,
-    color: COLORS.primaryDark,
-    fontWeight: '600',
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 24,
-  },
+  scrollView: { flex: 1 },
+  scrollContent: { padding: 16, paddingBottom: 110 },
   pageTitleRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'flex-end',
     marginBottom: 16,
+    gap: 12,
   },
-  titleTextContainer: {
-    maxWidth: '65%',
-  },
-  pageTitle: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: COLORS.text,
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
-  },
-  pageSubtitle: {
-    fontSize: 13,
-    color: COLORS.textMuted,
-    marginTop: 2,
-  },
+  titleTextContainer: { flex: 1 },
+  pageTitle: { fontSize: 24, fontWeight: '700', color: COLORS.text },
+  pageSubtitle: { fontSize: 13, color: COLORS.textSecondary, marginTop: 2 },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -557,214 +408,87 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primarySoft,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: '#F8D7C9',
-  },
-  addBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
-  btnPressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.98 }],
-  },
-  voiceBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF2EB',
-    padding: 12,
-    borderRadius: 18,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#FCE0D4',
-  },
-  voiceBannerIconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  voiceBannerText: {
-    flex: 1,
-  },
-  voiceBannerTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  voiceBannerSub: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    marginTop: 1,
-  },
-  voiceBannerMicBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: COLORS.primary,
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  productCard: {
-    backgroundColor: '#FFFFFF',
     borderRadius: 22,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  addBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
+  btnPressed: { opacity: 0.78 },
+  errorBox: {
+    backgroundColor: COLORS.errorSoft,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+    gap: 8,
+  },
+  errorText: { color: COLORS.error, fontSize: 13, lineHeight: 19 },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: COLORS.surface,
+  },
+  retryBtnText: { color: COLORS.error, fontWeight: '700', fontSize: 13 },
+  loadingWrap: { paddingVertical: 48, alignItems: 'center', gap: 10 },
+  loadingText: { color: COLORS.textSecondary, fontSize: 13 },
+  productCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
     padding: 14,
     marginBottom: 14,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     shadowColor: '#251911',
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.04,
     shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: { width: 0, height: 3 },
     elevation: 2,
   },
   cardHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
-  moreBtn: {
-    padding: 4,
-  },
-  cardBody: {
-    flexDirection: 'row',
-    gap: 12,
-  },
+  moreBtn: { padding: 4 },
+  cardBody: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   productImage: {
-    width: 90,
-    height: 90,
-    borderRadius: 16,
-    backgroundColor: COLORS.surfaceCard,
-  },
-  productDetails: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  productCategory: {
-    fontSize: 10,
-    textTransform: 'uppercase',
-    fontWeight: '700',
-    color: COLORS.textMuted,
-    letterSpacing: 0.5,
-  },
-  productTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.text,
-    marginTop: 2,
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
-  },
-  productPrice: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.primary,
-    marginTop: 2,
-  },
-  metricsRow: {
-    flexDirection: 'row',
-    gap: 14,
-    marginTop: 6,
-  },
-  metricItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  metricText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.textMuted,
-  },
-  cardFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: COLORS.background,
-    marginTop: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    width: 84,
+    height: 84,
     borderRadius: 14,
+    backgroundColor: COLORS.surfaceLow,
   },
-  audioBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  audioBtnActive: {
-    opacity: 0.7,
-  },
-  audioIconCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: COLORS.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  audioBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  viewProductBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  viewProductText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
+  imagePlaceholder: { alignItems: 'center', justifyContent: 'center' },
+  productDetails: { flex: 1, gap: 3 },
+  productCategory: { fontSize: 11, fontWeight: '600', color: COLORS.textSecondary },
+  productTitle: { fontSize: 16, fontWeight: '700', color: COLORS.text },
+  productPrice: { fontSize: 15, fontWeight: '700', color: COLORS.primary },
+  voiceBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  voiceBadgeText: { fontSize: 11, fontWeight: '600', color: COLORS.secondary },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(37,25,17,0.45)',
+    backgroundColor: COLORS.overlay,
     justifyContent: 'flex-end',
   },
-  modalContent: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+  modalCard: {
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
     padding: 20,
-    paddingBottom: Platform.OS === 'ios' ? 36 : 24,
+    gap: 8,
   },
-  modalHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: COLORS.border,
-    alignSelf: 'center',
-    marginBottom: 16,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.text,
-    marginBottom: 16,
-    textAlign: 'center',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
-  },
+  modalTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text, marginBottom: 6 },
   modalOption: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.surfaceLow,
   },
-  modalOptionText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: COLORS.text,
-  },
+  modalOptionText: { fontSize: 15, fontWeight: '600', color: COLORS.text },
+  modalCancel: { alignItems: 'center', paddingVertical: 12, marginTop: 4 },
+  modalCancelText: { fontSize: 14, fontWeight: '600', color: COLORS.textSecondary },
 });

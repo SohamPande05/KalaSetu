@@ -20,7 +20,7 @@ export default function ArtisanBottomNav({ activeTab }: ArtisanBottomNavProps) {
         router.replace('/home');
         break;
       case 'products':
-        router.replace('/products/index');
+        router.replace('/products');
         break;
       case 'orders':
         router.replace('/orders');

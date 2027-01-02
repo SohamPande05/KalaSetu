@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
+  FlatList,
   View,
   Text,
   StyleSheet,
@@ -24,6 +26,12 @@ import {
   type ProductDraft,
 } from '@/lib/digitalize';
 import { parseProductPhotos, parseProductRecording } from '@/lib/product-media';
+import {
+  listCategories,
+  matchCategoryId,
+  saveProductDraft,
+  type CategoryOption,
+} from '@/lib/products';
 
 type EditableField =
   | 'title'
@@ -76,6 +84,33 @@ export default function ReviewCraftScreen() {
   const [careInstructions, setCareInstructions] = useState(draft?.care_instructions ?? '');
   const [price, setPrice] = useState('');
 
+  // Category lookup & draft save state
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [selectedCategoryId, setSelectedCategoryId] = useState('');
+  const [categoryError, setCategoryError] = useState('');
+  const [categoryModalVisible, setCategoryModalVisible] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void listCategories()
+      .then((rows) => {
+        if (!active) return;
+        setCategories(rows);
+        setSelectedCategoryId((current) => current || matchCategoryId(draft?.category ?? '', rows));
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setCategoryError(
+          error instanceof Error ? error.message : 'Could not load craft categories.'
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [draft?.category]);
+
   // Edit Modal State
   const [editModalField, setEditModalField] = useState<EditableField | null>(null);
   const [tempEditValue, setTempEditValue] = useState('');
@@ -121,29 +156,73 @@ export default function ReviewCraftScreen() {
     setEditModalField(null);
   };
 
+  const buildReviewedDraft = (): ProductDraft => ({
+    title,
+    title_native: titleNative,
+    category,
+    materials,
+    description,
+    craft_story: craftStory,
+    technique,
+    dimensions,
+    care_instructions: careInstructions,
+    transcript: draft?.transcript ?? '',
+    detected_language: draft?.detected_language ?? null,
+  });
+
+  const handleSaveDraft = async () => {
+    if (mediaError || !recording || !draft || isSaving) return;
+    setSaveError('');
+
+    if (!title.trim()) {
+      setSaveError('Enter a product title before saving your draft.');
+      return;
+    }
+    if (!selectedCategoryId) {
+      setSaveError('Select a database category on the Category card before saving.');
+      return;
+    }
+
+    const numericPrice = price.trim() ? Number(price) : null;
+    if (numericPrice !== null && (!Number.isFinite(numericPrice) || numericPrice <= 0)) {
+      setSaveError('Enter a valid selling price greater than 0, or leave it blank for now.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const saved = await saveProductDraft({
+        photos,
+        recording,
+        draft: buildReviewedDraft(),
+        categoryId: selectedCategoryId,
+        priceMin: numericPrice,
+        priceMax: numericPrice,
+      });
+      router.replace({
+        pathname: '/products/[id]',
+        params: { id: saved.id },
+      } as any);
+    } catch (error) {
+      setSaveError(
+        error instanceof Error ? error.message : 'Could not save your product draft.'
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleProceedToPricing = () => {
     if (mediaError || !recording || !draft) return;
-    const reviewedDraft: ProductDraft = {
-      title,
-      title_native: titleNative,
-      category,
-      materials,
-      description,
-      craft_story: craftStory,
-      technique,
-      dimensions,
-      care_instructions: careInstructions,
-      transcript: draft.transcript,
-      detected_language: draft.detected_language,
-    };
     router.push({
       pathname: '/products/price-recommendation',
       params: {
         photos: JSON.stringify(photos),
         recording: JSON.stringify(recording),
         languageCode,
-        draft: JSON.stringify(reviewedDraft),
+        draft: JSON.stringify(buildReviewedDraft()),
         price,
+        categoryId: selectedCategoryId,
       },
     } as any);
   };
@@ -313,8 +392,23 @@ export default function ReviewCraftScreen() {
           </View>
           <View style={styles.categoryContentRow}>
             <MaterialCommunityIcons name="home-roof" size={22} color={COLORS.secondary} />
-            <Text style={styles.categoryText}>{category || 'Not specified — tap Edit'}</Text>
+            <Text style={styles.categoryText}>
+              {categories.find((c) => c.id === selectedCategoryId)?.name_en ||
+                category ||
+                'Select a category'}
+            </Text>
           </View>
+          <Pressable
+            accessibilityRole="button"
+            style={styles.categoryPickerBtn}
+            onPress={() => setCategoryModalVisible(true)}
+          >
+            <Text style={styles.categoryPickerBtnText}>
+              {selectedCategoryId ? 'Change catalog category' : 'Choose catalog category (required to save)'}
+            </Text>
+            <MaterialCommunityIcons name="chevron-down" size={18} color={COLORS.primary} />
+          </Pressable>
+          {!!categoryError && <Text style={styles.mediaErrorText}>{categoryError}</Text>}
         </View>
 
         {/* 3. Materials Card */}
@@ -460,35 +554,105 @@ export default function ReviewCraftScreen() {
 
       {/* Bottom Sticky Action Dock */}
       <View style={styles.bottomDock}>
-        <View style={styles.payoutReassuranceRow}>
-          <MaterialCommunityIcons name="bank" size={16} color={COLORS.secondary} />
-          <Text style={styles.payoutReassuranceText}>
-            Direct bank payments via UPI upon sale. No middleman fees.
+        {!!saveError && (
+          <Text accessibilityRole="alert" style={styles.mediaErrorText}>
+            {saveError}
           </Text>
-        </View>
+        )}
 
         <Pressable
           accessibilityRole="button"
-          disabled={!!mediaError || !recording || !draft}
+          disabled={!!mediaError || !recording || !draft || isSaving}
           style={({ pressed }) => [
             styles.primaryCtaBtn,
             pressed && styles.pressedScale,
-            (!!mediaError || !recording || !draft) && styles.disabledButton,
+            (!!mediaError || !recording || !draft || isSaving) && styles.disabledButton,
           ]}
-          onPress={handleProceedToPricing}
+          onPress={() => void handleSaveDraft()}
         >
-          <Text style={styles.primaryCtaText}>Looks Good</Text>
-          <MaterialCommunityIcons name="arrow-right" size={22} color="#FFFFFF" />
+          {isSaving ? (
+            <>
+              <ActivityIndicator color="#FFFFFF" />
+              <Text style={styles.primaryCtaText}>Saving Draft & Uploading Media…</Text>
+            </>
+          ) : (
+            <>
+              <MaterialCommunityIcons name="content-save-outline" size={22} color="#FFFFFF" />
+              <Text style={styles.primaryCtaText}>Save as Draft</Text>
+            </>
+          )}
         </Pressable>
 
         <Pressable
-          style={({ pressed }) => [styles.secondaryCtaBtn, pressed && styles.pressedState]}
-          onPress={() => Alert.alert('Edit Mode', 'You can tap Edit on any individual card above to fine tune details.')}
+          accessibilityRole="button"
+          disabled={!!mediaError || !recording || !draft || isSaving}
+          style={({ pressed }) => [
+            styles.secondaryCtaBtn,
+            pressed && styles.pressedState,
+            (!!mediaError || !recording || !draft || isSaving) && styles.disabledButton,
+          ]}
+          onPress={handleProceedToPricing}
         >
-          <MaterialCommunityIcons name="tune" size={18} color={COLORS.text} />
-          <Text style={styles.secondaryCtaText}>Edit All Details</Text>
+          <MaterialCommunityIcons name="cash-multiple" size={18} color={COLORS.text} />
+          <Text style={styles.secondaryCtaText}>Fair Pricing Guide</Text>
         </Pressable>
       </View>
+
+      {/* Category Picker Modal */}
+      <Modal
+        visible={categoryModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCategoryModalVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setCategoryModalVisible(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Choose catalog category</Text>
+            <FlatList
+              data={categories}
+              keyExtractor={(item) => item.id}
+              style={{ maxHeight: 320 }}
+              ListEmptyComponent={
+                <Text style={styles.bentoMarathiSub}>
+                  No categories found in Supabase. Seed public.categories first.
+                </Text>
+              }
+              renderItem={({ item }) => {
+                const active = item.id === selectedCategoryId;
+                return (
+                  <Pressable
+                    style={[styles.categoryOptionRow, active && styles.categoryOptionActive]}
+                    onPress={() => {
+                      setSelectedCategoryId(item.id);
+                      setCategory(item.name_en);
+                      setCategoryModalVisible(false);
+                      setSaveError('');
+                    }}
+                  >
+                    <Text style={[styles.categoryText, active && { color: COLORS.primary }]}>
+                      {item.name_en}
+                    </Text>
+                    {active && (
+                      <MaterialCommunityIcons name="check-circle" size={18} color={COLORS.primary} />
+                    )}
+                  </Pressable>
+                );
+              }}
+            />
+            <View style={styles.modalActions}>
+              <Pressable
+                style={styles.modalCancelBtn}
+                onPress={() => setCategoryModalVisible(false)}
+              >
+                <Text style={styles.modalCancelText}>Close</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Quick Edit Modal */}
       <Modal visible={!!editModalField} transparent animationType="fade">
@@ -961,6 +1125,34 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.primary,
     backgroundColor: '#FCF8F6',
+  },
+  categoryPickerBtn: {
+    marginTop: 8,
+    minHeight: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  categoryPickerBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.primary,
+  },
+  categoryOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  categoryOptionActive: {
+    backgroundColor: COLORS.primarySoft,
   },
   modalActions: {
     flexDirection: 'row',
