@@ -1,6 +1,41 @@
-import { Stack } from 'expo-router';
+import { useEffect } from 'react';
+import { Stack, useRouter } from 'expo-router';
+import { supabase } from '@/lib/supabase';
 
 export default function ArtisanLayout() {
+  const router = useRouter();
+
+  useEffect(() => {
+    let active = true;
+    const verifyArtisanSession = async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      if (!active) return;
+      if (!userData.user) {
+        router.replace('/artisan-login');
+        return;
+      }
+
+      const [{ data: profile }, { data: artisan }] = await Promise.all([
+        supabase.from('profiles').select('role').eq('id', userData.user.id).maybeSingle(),
+        supabase.from('artisans').select('id').eq('id', userData.user.id).maybeSingle(),
+      ]);
+      if (!active) return;
+
+      if (!profile || profile.role !== 'artisan') {
+        router.replace('/artisan-login');
+        return;
+      }
+      if (!artisan) {
+        router.replace('/artisan-registration');
+      }
+    };
+
+    void verifyArtisanSession();
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
   return (
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="home" />

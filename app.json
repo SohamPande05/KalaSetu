@@ -11,6 +11,7 @@
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "package": "com.kalasetu.app",
       "adaptiveIcon": {
         "backgroundColor": "#FFF8F5",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

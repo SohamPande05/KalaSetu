@@ -15,14 +15,18 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 
 import { Colors as COLORS } from '@/constants/colors';
 import { supabase } from '@/lib/supabase';
 
-type ProfileDetails = {
-  fullName: string | null;
-  phoneNumber: string | null;
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+const ALLOWED_AVATAR_TYPES: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
 };
 
 type CraftCategory = {
@@ -38,7 +42,10 @@ type Region = {
 
 export default function ArtisanRegistrationScreen() {
   const router = useRouter();
-  const [profile, setProfile] = useState<ProfileDetails | null>(null);
+  const [fullName, setFullName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [avatarUri, setAvatarUri] = useState('');
+  const [avatarMimeType, setAvatarMimeType] = useState('image/jpeg');
   const [craftCategories, setCraftCategories] = useState<CraftCategory[]>([]);
   const [regions, setRegions] = useState<Region[]>([]);
   const [craftTypeId, setCraftTypeId] = useState('');
@@ -81,7 +88,7 @@ export default function ArtisanRegistrationScreen() {
 
       const { data: profileData, error: profileError } = await supabase
         .from('profiles')
-        .select('role, full_name, phone_number')
+        .select('role, full_name, phone_number, avatar_url')
         .eq('id', userData.user.id)
         .maybeSingle();
 
@@ -127,10 +134,9 @@ export default function ArtisanRegistrationScreen() {
         return;
       }
 
-      setProfile({
-        fullName: profileData.full_name,
-        phoneNumber: profileData.phone_number,
-      });
+      setFullName(profileData.full_name || '');
+      setPhoneNumber(profileData.phone_number || '');
+      setAvatarUri(profileData.avatar_url || '');
       setCraftCategories(categoriesResult.data);
       setRegions(regionsResult.data);
     } catch (error) {
@@ -154,9 +160,58 @@ export default function ArtisanRegistrationScreen() {
     }
   };
 
+  const handlePickAvatar = async () => {
+    setFormError('');
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setFormError('Allow photo library access to add your artisan photo.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (result.canceled || !result.assets?.[0]) {
+        return;
+      }
+
+      const asset = result.assets[0];
+      const mimeType = asset.mimeType || 'image/jpeg';
+      if (!ALLOWED_AVATAR_TYPES[mimeType]) {
+        setFormError('Please select a JPEG, PNG, or WebP image.');
+        return;
+      }
+      if (asset.fileSize && asset.fileSize > AVATAR_MAX_BYTES) {
+        setFormError('Profile photo must be 5 MB or smaller.');
+        return;
+      }
+
+      setAvatarUri(asset.uri);
+      setAvatarMimeType(mimeType);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not select photo.');
+    }
+  };
+
   const handleCreateProfile = async () => {
     setFormError('');
 
+    const trimmedName = fullName.trim();
+    const normalizedPhone = phoneNumber.replace(/\D/g, '');
+
+    if (!trimmedName) {
+      setFormError('Enter your full name.');
+      return;
+    }
+    if (!/^\d{10}$/.test(normalizedPhone)) {
+      setFormError('Enter a valid 10-digit Indian mobile number.');
+      return;
+    }
     if (!craftTypeId || !regionId || !/^\d+$/.test(experience)) {
       setFormError('Choose a craft and location, and enter your years of experience.');
       return;
@@ -187,6 +242,47 @@ export default function ArtisanRegistrationScreen() {
       }
       if (currentProfile?.role !== 'artisan') {
         setFormError('Only an artisan account can create an artisan profile.');
+        return;
+      }
+
+      let uploadedAvatarUrl: string | undefined;
+      if (avatarUri && !avatarUri.startsWith('http')) {
+        const ext = ALLOWED_AVATAR_TYPES[avatarMimeType] || 'jpg';
+        const objectPath = `${userData.user.id}/avatar.${ext}`;
+        const response = await fetch(avatarUri);
+        const arrayBuffer = await response.arrayBuffer();
+        if (arrayBuffer.byteLength > AVATAR_MAX_BYTES) {
+          setFormError('Profile photo must be 5 MB or smaller.');
+          return;
+        }
+        const { error: uploadError } = await supabase.storage
+          .from('avatars')
+          .upload(objectPath, arrayBuffer, {
+            contentType: avatarMimeType,
+            upsert: true,
+          });
+        if (uploadError) {
+          setFormError(`Could not upload photo: ${uploadError.message}`);
+          return;
+        }
+        const { data: publicUrlData } = supabase.storage
+          .from('avatars')
+          .getPublicUrl(objectPath);
+        uploadedAvatarUrl = `${publicUrlData.publicUrl}?t=${Date.now()}`;
+      }
+
+      const { error: profileUpdateError } = await supabase
+        .from('profiles')
+        .update({
+          full_name: trimmedName,
+          phone_number: normalizedPhone,
+          ...(uploadedAvatarUrl ? { avatar_url: uploadedAvatarUrl } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', userData.user.id);
+
+      if (profileUpdateError) {
+        setFormError(profileUpdateError.message);
         return;
       }
 
@@ -314,13 +410,28 @@ export default function ArtisanRegistrationScreen() {
           {/* Photo Upload Card */}
           <View style={styles.photoUploadCard}>
             <View style={styles.photoUploadDecor} />
-            <Pressable style={styles.photoUploadCircle}>
-              <View style={styles.photoUploadIconBox}>
-                <MaterialCommunityIcons name="camera-outline" size={20} color={COLORS.primary} />
-              </View>
-              <Text style={styles.photoUploadText}>Add Photo</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Select artisan profile photo"
+              onPress={handlePickAvatar}
+              style={styles.photoUploadCircle}
+            >
+              {avatarUri ? (
+                <Image
+                  source={{ uri: avatarUri }}
+                  style={{ width: '100%', height: '100%', borderRadius: 44 }}
+                  contentFit="cover"
+                />
+              ) : (
+                <>
+                  <View style={styles.photoUploadIconBox}>
+                    <MaterialCommunityIcons name="camera-outline" size={20} color={COLORS.primary} />
+                  </View>
+                  <Text style={styles.photoUploadText}>Add Photo</Text>
+                </>
+              )}
               <View style={styles.photoUploadPlus}>
-                <MaterialCommunityIcons name="plus" size={14} color={COLORS.surface} />
+                <MaterialCommunityIcons name={avatarUri ? 'pencil' : 'plus'} size={14} color={COLORS.surface} />
               </View>
             </Pressable>
             <View style={styles.photoUploadInfo}>
@@ -348,18 +459,33 @@ export default function ArtisanRegistrationScreen() {
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Full Name</Text>
-                <Text style={styles.accountValue}>{profile?.fullName || 'Not provided'}</Text>
+                <Text style={styles.inputLabel}>Full Name <Text style={styles.required}>*</Text></Text>
+                <TextInput
+                  accessibilityLabel="Full name"
+                  autoCapitalize="words"
+                  style={styles.input}
+                  placeholder="Enter your full name"
+                  placeholderTextColor={COLORS.textMuted}
+                  value={fullName}
+                  onChangeText={setFullName}
+                />
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Mobile Number</Text>
-                <Text style={styles.accountValue}>
-                  {profile?.phoneNumber ? `+91 ${profile.phoneNumber}` : 'Not provided'}
-                </Text>
+                <Text style={styles.inputLabel}>Mobile Number <Text style={styles.required}>*</Text></Text>
+                <TextInput
+                  accessibilityLabel="10-digit Indian mobile number"
+                  style={styles.input}
+                  placeholder="10-digit mobile number"
+                  placeholderTextColor={COLORS.textMuted}
+                  keyboardType="phone-pad"
+                  maxLength={10}
+                  value={phoneNumber}
+                  onChangeText={(value) => setPhoneNumber(value.replace(/\D/g, '').slice(0, 10))}
+                />
                 <View style={styles.helperTextRow}>
                   <MaterialCommunityIcons name="shield-check-outline" size={14} color={COLORS.sage} />
-                  <Text style={styles.helperText}>These details are associated with your account.</Text>
+                  <Text style={styles.helperText}>Used for your Craft Passport and buyer inquiries.</Text>
                 </View>
               </View>
             </View>

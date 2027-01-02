@@ -148,9 +148,16 @@ async function appendFileToFormData(
   }
 
   formData.append(fieldName, {
-    uri,
     name: fileName,
     type: mimeType,
+    bytes: async () => {
+      const response = await fetch(uri);
+      if (!response.ok) {
+        throw new Error(`Could not read the selected ${fieldName} file.`);
+      }
+      const buffer = await response.arrayBuffer();
+      return new Uint8Array(buffer);
+    },
   } as unknown as Blob);
 }
 

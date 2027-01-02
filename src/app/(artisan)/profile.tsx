@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -8,7 +9,6 @@ import {
   SafeAreaView,
   Platform,
   StatusBar,
-  Animated,
   Share,
   Dimensions,
 } from 'react-native';
@@ -21,62 +21,142 @@ const { width } = Dimensions.get('window');
 import { Colors as COLORS } from '@/constants/colors';
 import ArtisanBottomNav from '@/components/artisan-bottom-nav';
 import { ScreenHeader } from '@/components/ui';
+import { supabase } from '@/lib/supabase';
+
+type CraftPassportData = {
+  id: string;
+  fullName: string;
+  avatarUrl: string | null;
+  phoneNumber: string | null;
+  craftEn: string;
+  craftHi: string | null;
+  stateName: string;
+  districtName: string | null;
+  experienceYears: number;
+  story: string | null;
+  isVerified: boolean;
+  giTagStatus: boolean;
+  communityMembers: number;
+};
 
 export default function CraftPassportScreen() {
   const router = useRouter();
-  const [isPlaying, setIsPlaying] = useState(false);
-  const toastAnim = useRef(new Animated.Value(0)).current;
+  const [passport, setPassport] = useState<CraftPassportData | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  const toggleVoice = () => {
-    if (isPlaying) {
-      // Hide Toast
-      Animated.timing(toastAnim, {
-        toValue: 0,
-        duration: 300,
-        useNativeDriver: true,
-      }).start(() => setIsPlaying(false));
-    } else {
-      // Show Toast
-      setIsPlaying(true);
-      Animated.spring(toastAnim, {
-        toValue: 1,
-        friction: 8,
-        useNativeDriver: true,
-      }).start();
+  const loadPassport = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError('');
 
-      // Auto hide after 4.5 seconds
-      setTimeout(() => {
-        Animated.timing(toastAnim, {
-          toValue: 0,
-          duration: 300,
-          useNativeDriver: true,
-        }).start(() => setIsPlaying(false));
-      }, 4500);
+    try {
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError) {
+        setLoadError(userError.message);
+        return;
+      }
+      if (!userData.user) {
+        router.replace('/artisan-login');
+        return;
+      }
+
+      const [profileResult, artisanResult] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('full_name, avatar_url, phone_number')
+          .eq('id', userData.user.id)
+          .maybeSingle(),
+        supabase
+          .from('artisans')
+          .select(`
+            id,
+            experience_years,
+            story,
+            is_verified,
+            gi_tag_status,
+            community_members,
+            categories ( name_en, name_hi ),
+            regions ( state_name, district_name )
+          `)
+          .eq('id', userData.user.id)
+          .maybeSingle(),
+      ]);
+
+      if (profileResult.error) {
+        setLoadError(profileResult.error.message);
+        return;
+      }
+      if (artisanResult.error) {
+        setLoadError(artisanResult.error.message);
+        return;
+      }
+      if (!artisanResult.data) {
+        router.replace('/artisan-registration');
+        return;
+      }
+
+      const category = Array.isArray(artisanResult.data.categories)
+        ? artisanResult.data.categories[0]
+        : artisanResult.data.categories;
+      const region = Array.isArray(artisanResult.data.regions)
+        ? artisanResult.data.regions[0]
+        : artisanResult.data.regions;
+
+      setPassport({
+        id: artisanResult.data.id,
+        fullName: profileResult.data?.full_name?.trim() || 'Artisan',
+        avatarUrl: profileResult.data?.avatar_url || null,
+        phoneNumber: profileResult.data?.phone_number || null,
+        craftEn: category?.name_en || 'Traditional Craft',
+        craftHi: category?.name_hi || null,
+        stateName: region?.state_name || 'India',
+        districtName: region?.district_name || null,
+        experienceYears: artisanResult.data.experience_years ?? 0,
+        story: artisanResult.data.story || null,
+        isVerified: Boolean(artisanResult.data.is_verified),
+        giTagStatus: Boolean(artisanResult.data.gi_tag_status),
+        communityMembers: artisanResult.data.community_members ?? 1,
+      });
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Could not load your Craft Passport.');
+    } finally {
+      setIsLoading(false);
     }
-  };
+  }, [router]);
+
+  useEffect(() => {
+    void loadPassport();
+  }, [loadPassport]);
+
+  const locationText = passport
+    ? [passport.districtName, passport.stateName].filter(Boolean).join(', ')
+    : '';
+  const initials = passport
+    ? passport.fullName
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() || '')
+        .join('') || 'A'
+    : 'A';
 
   const handleShare = async () => {
+    if (!passport) {
+      return;
+    }
     try {
       await Share.share({
-        title: 'Savitri Tai - Digital Craft Passport',
-        message: 'View Savitri Tai\'s Authentic GI Tag Authenticated Bamboo Weaver profile from Kolhapur on KalaSetu!',
-        url: 'https://kalasetu.com/artisan/savitri-tai', // Mock URL
+        title: `${passport.fullName} - Digital Craft Passport`,
+        message: `View ${passport.fullName}'s ${passport.craftEn} Craft Passport from ${locationText} on KalaSetu!`,
       });
     } catch (error) {
       console.log('Error sharing:', error);
     }
   };
 
-  const toastStyle = {
-    opacity: toastAnim,
-    transform: [
-      {
-        translateY: toastAnim.interpolate({
-          inputRange: [0, 1],
-          outputRange: [20, 0], // slide up slightly
-        }),
-      },
-    ],
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    router.replace('/artisan-login');
   };
 
   return (
@@ -88,8 +168,7 @@ export default function CraftPassportScreen() {
         title="My Craft Passport"
         subtitle="Artisan Studio"
         subtitleAbove={false}
-        showLangPill
-        langLabel="मराठी"
+        showLangPill={false}
         showVoiceBtn={false}
       />
 
@@ -97,207 +176,191 @@ export default function CraftPassportScreen() {
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        {/* Passport Folio Card */}
-        <View style={styles.folioCard}>
-          
-          {/* Banner */}
-          <View style={styles.banner}>
-            <View style={styles.passportBadge}>
-              <MaterialCommunityIcons name="shield-star-outline" size={14} color={COLORS.primaryDark} />
-              <Text style={styles.passportBadgeText}>ARTISAN CRAFT PASSPORT</Text>
-            </View>
-            <Text style={styles.artisanNameBig}>Savitri Tai</Text>
-            <Text style={styles.artisanSubtitle}>बांबू व वेत हस्तशिल्प • Kolhapur, Maharashtra</Text>
+        {isLoading ? (
+          <View style={[styles.folioCard, { padding: 32, alignItems: 'center', gap: 12 }]}>
+            <ActivityIndicator color={COLORS.primary} />
+            <Text style={styles.bodyText}>Loading your Craft Passport...</Text>
           </View>
-
-          <View style={styles.folioContent}>
-            
-            {/* Identity Row */}
-            <View style={styles.identityRow}>
-              <View style={styles.avatarContainer}>
-                <Image 
-                  source={{ uri: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=300&h=300&auto=format&fit=crop' }} 
-                  style={styles.avatarLarge} 
-                />
-                <View style={styles.verifiedBadge}>
-                  <MaterialCommunityIcons name="leaf" size={14} color={COLORS.surface} />
-                </View>
-              </View>
+        ) : loadError || !passport ? (
+          <View style={[styles.folioCard, { padding: 24, alignItems: 'center', gap: 12 }]}>
+            <Text style={[styles.bodyText, { color: COLORS.error || '#93000a', textAlign: 'center' }]}>
+              {loadError || 'Craft Passport not found.'}
+            </Text>
+            <Pressable style={styles.shareButton} onPress={loadPassport}>
+              <Text style={styles.shareButtonText}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            {/* Passport Folio Card */}
+            <View style={styles.folioCard}>
               
-              <View style={styles.identityInfo}>
-                <View style={styles.nameRow}>
-                  <Text style={styles.artisanName}>Savitri Tai</Text>
-                  <Pressable 
-                    style={[styles.voiceBtn, isPlaying && styles.voiceBtnActive]} 
-                    onPress={toggleVoice}
-                  >
-                    <MaterialCommunityIcons 
-                      name="volume-high" 
-                      size={18} 
-                      color={isPlaying ? COLORS.surface : COLORS.primary} 
-                    />
-                  </Pressable>
+              {/* Banner */}
+              <View style={styles.banner}>
+                <View style={styles.passportBadge}>
+                  <MaterialCommunityIcons name="shield-star-outline" size={14} color={COLORS.primaryDark} />
+                  <Text style={styles.passportBadgeText}>ARTISAN CRAFT PASSPORT</Text>
                 </View>
-                <Text style={styles.craftCategory}>Bamboo & Cane Crafts</Text>
-                <Text style={styles.craftLocale}>वेताची कला • Kolhapur, Maharashtra</Text>
+                <Text style={styles.artisanNameBig}>{passport.fullName}</Text>
+                <Text style={styles.artisanSubtitle}>
+                  {[passport.craftHi || passport.craftEn, locationText].filter(Boolean).join(' • ')}
+                </Text>
+              </View>
+
+              <View style={styles.folioContent}>
                 
-                <View style={styles.tagsRow}>
-                  <View style={styles.tagYellow}>
-                    <MaterialCommunityIcons name="history" size={12} color={COLORS.tertiary} />
-                    <Text style={styles.tagTextDark}>22 years experience</Text>
+                {/* Identity Row */}
+                <View style={styles.identityRow}>
+                  <View style={styles.avatarContainer}>
+                    {passport.avatarUrl ? (
+                      <Image 
+                        source={{ uri: passport.avatarUrl }} 
+                        style={styles.avatarLarge}
+                        contentFit="cover"
+                      />
+                    ) : (
+                      <View style={[styles.avatarLarge, { backgroundColor: COLORS.primarySoft, alignItems: 'center', justifyContent: 'center' }]}>
+                        <Text style={{ fontSize: 26, fontWeight: '700', color: COLORS.primary }}>{initials}</Text>
+                      </View>
+                    )}
+                    <View style={styles.verifiedBadge}>
+                      <MaterialCommunityIcons
+                        name={passport.isVerified ? 'check-decagram' : 'leaf'}
+                        size={14}
+                        color={COLORS.surface}
+                      />
+                    </View>
                   </View>
-                  <View style={styles.tagGreen}>
-                    <MaterialCommunityIcons name="map-marker" size={12} color={COLORS.sage} />
-                    <Text style={styles.tagTextDark}>Kolhapur, MH</Text>
+                  
+                  <View style={styles.identityInfo}>
+                    <View style={styles.nameRow}>
+                      <Text style={styles.artisanName}>{passport.fullName}</Text>
+                    </View>
+                    <Text style={styles.craftCategory}>{passport.craftEn}</Text>
+                    <Text style={styles.craftLocale}>{locationText}</Text>
+                    
+                    <View style={styles.tagsRow}>
+                      <View style={styles.tagYellow}>
+                        <MaterialCommunityIcons name="history" size={12} color={COLORS.tertiary} />
+                        <Text style={styles.tagTextDark}>{passport.experienceYears} years experience</Text>
+                      </View>
+                      <View style={styles.tagGreen}>
+                        <MaterialCommunityIcons name="map-marker" size={12} color={COLORS.sage} />
+                        <Text style={styles.tagTextDark}>{locationText}</Text>
+                      </View>
+                    </View>
                   </View>
                 </View>
+
+                {/* My Story */}
+                <View style={styles.sectionCard}>
+                  <View style={styles.sectionHeader}>
+                    <View style={[styles.iconBox, { backgroundColor: COLORS.primarySoft }]}>
+                      <MaterialCommunityIcons name="book-open-variant" size={18} color={COLORS.primaryDark} />
+                    </View>
+                    <Text style={styles.sectionTitle}>My Story</Text>
+                  </View>
+                  <Text style={styles.bodyText}>
+                    {passport.story || 'No craft story added yet. Tell buyers about your heritage and handmade process.'}
+                  </Text>
+                </View>
+
+                {/* Details Grid */}
+                <View style={styles.detailsGrid}>
+                  <View style={styles.detailCard}>
+                    <View style={[styles.iconBox, { backgroundColor: COLORS.sageSoft }]}>
+                      <MaterialCommunityIcons name="palette-outline" size={18} color={COLORS.sage} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.detailTitle}>Craft Category</Text>
+                      <Text style={styles.detailText}>{passport.craftEn}</Text>
+                    </View>
+                  </View>
+                  
+                  <View style={styles.detailCard}>
+                    <View style={[styles.iconBox, { backgroundColor: COLORS.primarySoft }]}>
+                      <MaterialCommunityIcons name="shield-check-outline" size={18} color={COLORS.primary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.detailTitle}>Verification</Text>
+                      <Text style={styles.detailText}>
+                        {passport.isVerified ? 'Verified Artisan' : 'Pending Verification'}
+                        {passport.giTagStatus ? ' • GI Tagged' : ''}
+                      </Text>
+                    </View>
+                  </View>
+                  
+                  <View style={styles.detailCard}>
+                    <View style={[styles.iconBox, { backgroundColor: '#FFDDb4' }]}>
+                      <MaterialCommunityIcons name="account-group-outline" size={18} color={COLORS.tertiary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.detailTitle}>Workshop</Text>
+                      <Text style={styles.detailText}>
+                        {passport.communityMembers} {passport.communityMembers === 1 ? 'Maker' : 'Makers'}
+                        {passport.phoneNumber ? ` • +91 ${passport.phoneNumber}` : ''}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                {/* QR Verification */}
+                <View style={styles.qrCard}>
+                  <View style={styles.qrInfo}>
+                    <View style={styles.qrHeader}>
+                      <MaterialCommunityIcons name="qrcode-scan" size={16} color={COLORS.primary} />
+                      <Text style={styles.qrHeaderText}>ARTISAN PASSPORT</Text>
+                    </View>
+                    <Text style={styles.qrTitle}>Share Your Profile</Text>
+                    <Text style={styles.qrDesc}>
+                      Directly share {passport.fullName}'s craft profile and studio collection with buyers.
+                    </Text>
+                    <View style={styles.verifiedRow}>
+                      <MaterialCommunityIcons name="check-circle" size={14} color={COLORS.sage} />
+                      <Text style={styles.verifiedText}>Direct Workshop Contact</Text>
+                    </View>
+                  </View>
+                  
+                  <View style={styles.qrGraphicContainer}>
+                    <View style={styles.qrBox}>
+                      <MaterialCommunityIcons name="qrcode" size={60} color={COLORS.text} />
+                      <View style={styles.qrCenterLogo}>
+                        <MaterialCommunityIcons name="hand-heart" size={14} color={COLORS.primary} />
+                      </View>
+                    </View>
+                    <Text style={styles.qrStudioName}>
+                      STUDIO {(passport.districtName || passport.stateName).toUpperCase()}
+                    </Text>
+                  </View>
+                </View>
+
               </View>
             </View>
 
-            {/* Voice Toast */}
-            {isPlaying && (
-              <Animated.View style={[styles.voiceToast, toastStyle]}>
-                <MaterialCommunityIcons name="account-voice" size={24} color={COLORS.primary} style={{ opacity: 0.8 }} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.voiceToastTitle}>आवाज सुरू आहे (Audio playing)</Text>
-                  <Text style={styles.voiceToastText} numberOfLines={1}>"माझे नाव सावित्री ताई, कोल्हापूरची बांबू कारागीर..."</Text>
-                </View>
-              </Animated.View>
-            )}
-
-            {/* My Story */}
-            <View style={styles.sectionCard}>
-              <View style={styles.sectionHeader}>
-                <View style={[styles.iconBox, { backgroundColor: COLORS.primarySoft }]}>
-                  <MaterialCommunityIcons name="book-open-variant" size={18} color={COLORS.primaryDark} />
-                </View>
-                <Text style={styles.sectionTitle}>My Story</Text>
-              </View>
-              <Text style={styles.bodyText}>
-                For over two decades, I have practiced traditional twill hand-weaving passed down through three generations of women in our Kolhapur village. We harvest wild, sustainable river bamboo and shape each basket and vessel by hand with zero synthetic glues or artificial chemicals.
-              </Text>
-              <View style={styles.featureRow}>
-                <View style={styles.featureItem}>
-                  <MaterialCommunityIcons name="leaf" size={14} color={COLORS.sage} />
-                  <Text style={styles.featureText}>Wild River Bamboo</Text>
-                </View>
-                <Text style={styles.dot}>•</Text>
-                <View style={styles.featureItem}>
-                  <MaterialCommunityIcons name="hammer-wrench" size={14} color={COLORS.sage} />
-                  <Text style={styles.featureText}>Zero Synthetic Glues</Text>
-                </View>
+            {/* Action Buttons */}
+            <View style={styles.actionSection}>
+              <Pressable 
+                style={({ pressed }) => [styles.shareButton, pressed && styles.shareButtonPressed]}
+                onPress={handleShare}
+              >
+                <MaterialCommunityIcons name="share-variant" size={20} color={COLORS.surface} />
+                <Text style={styles.shareButtonText}>Share Craft Passport</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleSignOut}
+                style={{ alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 }}
+              >
+                <Text style={{ color: COLORS.textMuted, fontSize: 13, fontWeight: '600' }}>Sign Out</Text>
+              </Pressable>
+              <View style={styles.supportNote}>
+                <MaterialCommunityIcons name="heart" size={14} color={COLORS.sage} />
+                <Text style={styles.supportNoteText}>
+                  Direct support to {passport.fullName} • {locationText}
+                </Text>
               </View>
             </View>
-
-            {/* Details Grid */}
-            <View style={styles.detailsGrid}>
-              <View style={styles.detailCard}>
-                <View style={[styles.iconBox, { backgroundColor: COLORS.sageSoft }]}>
-                  <MaterialCommunityIcons name="tshirt-crew-outline" size={18} color={COLORS.sage} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.detailTitle}>Technique</Text>
-                  <Text style={styles.detailText}>Hand Weaving & Twill Interlock</Text>
-                </View>
-              </View>
-              
-              <View style={styles.detailCard}>
-                <View style={[styles.iconBox, { backgroundColor: COLORS.primarySoft }]}>
-                  <MaterialCommunityIcons name="pine-tree" size={18} color={COLORS.primary} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.detailTitle}>Materials</Text>
-                  <Text style={styles.detailText}>Bamboo & Natural Plant Fibers</Text>
-                </View>
-              </View>
-              
-              <View style={styles.detailCard}>
-                <View style={[styles.iconBox, { backgroundColor: '#FFDDb4' }]}>
-                  <MaterialCommunityIcons name="family-tree" size={18} color={COLORS.tertiary} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.detailTitle}>Tradition</Text>
-                  <Text style={styles.detailText}>Passed down through 3 generations</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Community Impact */}
-            <View style={styles.sectionCard}>
-              <View style={styles.sectionHeader}>
-                <View style={[styles.iconBox, { backgroundColor: COLORS.sageSoft }]}>
-                  <MaterialCommunityIcons name="account-group" size={18} color={COLORS.sage} />
-                </View>
-                <Text style={styles.sectionTitle}>Community & Ecological Impact</Text>
-              </View>
-              <Text style={styles.bodyText}>
-                Supporting local rural livelihood and ecological stewardship in Kolhapur through sustainable harvesting and shared craft knowledge.
-              </Text>
-              <View style={styles.statsRow}>
-                <View style={styles.statBox}>
-                  <View style={[styles.statIcon, { backgroundColor: COLORS.sageSoft }]}>
-                    <MaterialCommunityIcons name="tree-outline" size={18} color={COLORS.sage} />
-                  </View>
-                  <View>
-                    <Text style={[styles.statValue, { color: COLORS.sage }]}>100%</Text>
-                    <Text style={styles.statLabel}>River Bamboo</Text>
-                  </View>
-                </View>
-                <View style={styles.statBox}>
-                  <View style={[styles.statIcon, { backgroundColor: COLORS.primarySoft }]}>
-                    <MaterialCommunityIcons name="account-multiple" size={18} color={COLORS.primary} />
-                  </View>
-                  <View>
-                    <Text style={[styles.statValue, { color: COLORS.primary }]}>14</Text>
-                    <Text style={styles.statLabel}>Women Weavers</Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-
-            {/* QR Verification */}
-            <View style={styles.qrCard}>
-              <View style={styles.qrInfo}>
-                <View style={styles.qrHeader}>
-                  <MaterialCommunityIcons name="qrcode-scan" size={16} color={COLORS.primary} />
-                  <Text style={styles.qrHeaderText}>ARTISAN PASSPORT</Text>
-                </View>
-                <Text style={styles.qrTitle}>Scan to View Profile</Text>
-                <Text style={styles.qrDesc}>Directly share and view Savitri Tai's genuine craft profile & studio collection.</Text>
-                <View style={styles.verifiedRow}>
-                  <MaterialCommunityIcons name="check-circle" size={14} color={COLORS.sage} />
-                  <Text style={styles.verifiedText}>Direct Workshop Contact</Text>
-                </View>
-              </View>
-              
-              <View style={styles.qrGraphicContainer}>
-                <View style={styles.qrBox}>
-                  <MaterialCommunityIcons name="qrcode" size={60} color={COLORS.text} />
-                  <View style={styles.qrCenterLogo}>
-                    <MaterialCommunityIcons name="hand-heart" size={14} color={COLORS.primary} />
-                  </View>
-                </View>
-                <Text style={styles.qrStudioName}>STUDIO KOLHAPUR</Text>
-              </View>
-            </View>
-
-          </View>
-        </View>
-
-        {/* Action Button */}
-        <View style={styles.actionSection}>
-          <Pressable 
-            style={({ pressed }) => [styles.shareButton, pressed && styles.shareButtonPressed]}
-            onPress={handleShare}
-          >
-            <MaterialCommunityIcons name="share-variant" size={20} color={COLORS.surface} />
-            <Text style={styles.shareButtonText}>Share Craft Passport (WhatsApp / PDF)</Text>
-          </Pressable>
-          <View style={styles.supportNote}>
-            <MaterialCommunityIcons name="heart" size={14} color={COLORS.sage} />
-            <Text style={styles.supportNoteText}>Direct support to artisan collective • Savitri Tai, Kolhapur</Text>
-          </View>
-        </View>
+          </>
+        )}
       </ScrollView>
 
       {/* Persistent Bottom Navigation */}

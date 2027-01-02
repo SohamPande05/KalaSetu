@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -17,9 +17,54 @@ import { useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import ArtisanBottomNav from '@/components/artisan-bottom-nav';
 import { ScreenHeader } from '@/components/ui';
+import { supabase } from '@/lib/supabase';
+
+function getGreetingPrefix(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
 
 export default function ArtisanHomeScreen() {
   const router = useRouter();
+  const [artisanName, setArtisanName] = useState('Artisan');
+  const [productCount, setProductCount] = useState(0);
+  const [inquiryCount, setInquiryCount] = useState(0);
+  const [newInquiryCount, setNewInquiryCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const loadSummary = async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      if (!active || !userData.user) return;
+      const uid = userData.user.id;
+
+      const [profileRes, productsRes, inquiriesRes, newInquiriesRes] = await Promise.all([
+        supabase.from('profiles').select('full_name').eq('id', uid).maybeSingle(),
+        supabase.from('products').select('id', { count: 'exact', head: true }).eq('artisan_id', uid),
+        supabase.from('inquiries').select('id', { count: 'exact', head: true }).eq('artisan_id', uid),
+        supabase
+          .from('inquiries')
+          .select('id', { count: 'exact', head: true })
+          .eq('artisan_id', uid)
+          .eq('status', 'new'),
+      ]);
+
+      if (!active) return;
+      if (profileRes.data?.full_name?.trim()) {
+        setArtisanName(profileRes.data.full_name.trim());
+      }
+      setProductCount(productsRes.count ?? 0);
+      setInquiryCount(inquiriesRes.count ?? 0);
+      setNewInquiryCount(newInquiriesRes.count ?? 0);
+    };
+
+    void loadSummary();
+    return () => {
+      active = false;
+    };
+  }, []);
   
   // Greeting Audio State
   const [isGreetingPlaying, setIsGreetingPlaying] = useState(false);
@@ -84,7 +129,7 @@ export default function ArtisanHomeScreen() {
           <View style={styles.greetingTopRow}>
             <View style={{ flex: 1 }}>
               <View style={styles.greetingTitleRow}>
-                <Text style={styles.greetingTitle}>Good morning, Savitri Tai</Text>
+                <Text style={styles.greetingTitle}>{getGreetingPrefix()}, {artisanName}</Text>
                 <Text style={styles.waveEmoji}>👋</Text>
               </View>
               <Text style={styles.greetingSub}>Your craft creates a brighter tomorrow.</Text>
@@ -129,7 +174,7 @@ export default function ArtisanHomeScreen() {
               </View>
             </View>
             <View style={styles.bentoBottom}>
-              <Text style={styles.bentoNumberText}>12</Text>
+              <Text style={styles.bentoNumberText}>{productCount}</Text>
               <Text style={styles.bentoLabelText}>Products</Text>
             </View>
           </View>
@@ -140,13 +185,15 @@ export default function ArtisanHomeScreen() {
               <View style={[styles.bentoIconBox, { backgroundColor: '#f6ded1' }]}>
                 <MaterialCommunityIcons name="forum-outline" size={20} color={COLORS.textMuted} />
               </View>
-              <View style={[styles.bentoBadge, { backgroundColor: COLORS.errorSoft }]}>
-                <View style={styles.newDot} />
-                <Text style={[styles.bentoBadgeText, { color: '#93000a' }]}>2 New</Text>
-              </View>
+              {newInquiryCount > 0 && (
+                <View style={[styles.bentoBadge, { backgroundColor: COLORS.errorSoft }]}>
+                  <View style={styles.newDot} />
+                  <Text style={[styles.bentoBadgeText, { color: '#93000a' }]}>{newInquiryCount} New</Text>
+                </View>
+              )}
             </View>
             <View style={styles.bentoBottom}>
-              <Text style={styles.bentoNumberText}>5</Text>
+              <Text style={styles.bentoNumberText}>{inquiryCount}</Text>
               <Text style={styles.bentoLabelText}>Inquiries</Text>
             </View>
           </View>
