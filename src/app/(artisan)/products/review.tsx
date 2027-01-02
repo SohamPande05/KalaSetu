@@ -18,38 +18,66 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import { DetailHeader } from '@/components/ui';
+import {
+  normalizeVoiceLanguageCode,
+  parseProductDraft,
+  type ProductDraft,
+} from '@/lib/digitalize';
 import { parseProductPhotos, parseProductRecording } from '@/lib/product-media';
+
+type EditableField =
+  | 'title'
+  | 'titleNative'
+  | 'category'
+  | 'materials'
+  | 'description'
+  | 'craftStory'
+  | 'technique'
+  | 'dimensions'
+  | 'careInstructions';
+
+const FIELD_LABELS: Record<EditableField, string> = {
+  title: 'Product Title',
+  titleNative: 'Title in Your Language',
+  category: 'Category',
+  materials: 'Materials (comma-separated)',
+  description: 'Description',
+  craftStory: 'Craft Story',
+  technique: 'Technique',
+  dimensions: 'Dimensions',
+  careInstructions: 'Care Instructions',
+};
 
 export default function ReviewCraftScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     photos?: string | string[];
     recording?: string | string[];
+    languageCode?: string | string[];
+    draft?: string | string[];
   }>();
   const { photos, error: photosError } = parseProductPhotos(params.photos);
   const { recording, error: recordingError } = parseProductRecording(params.recording);
+  const { draft, error: draftError } = parseProductDraft(params.draft);
+  const languageCode = normalizeVoiceLanguageCode(params.languageCode);
   const mediaError = photosError || recordingError;
   const audioPlayer = useAudioPlayer(recording?.uri ?? null);
   const audioPlayerStatus = useAudioPlayerStatus(audioPlayer);
 
-  // Field states
-  const [title, setTitle] = useState('Handwoven Bamboo Basket');
-  const [titleMarathi, setTitleMarathi] = useState('हस्तनिर्मित बांबू टोपली');
-  const [category, setCategory] = useState('Home Decor • Traditional Utility');
-  const [materials, setMaterials] = useState([
-    'Natural Bamboo (बांबू)',
-    'Natural Fiber (नैसर्गिक दोरा)',
-  ]);
-  const [description, setDescription] = useState(
-    'A beautiful handwoven bamboo basket made using traditional techniques. Durable, lightweight, and ideal for fruit display or conscious storage.'
-  );
-  const [craftStory, setCraftStory] = useState(
-    'Made by hand using traditional bamboo weaving techniques passed down through generations in Kolhapur. Zero synthetic glues or plastics.'
-  );
-  const [price, setPrice] = useState('850');
+  // Field states hydrated from the real AI draft (never silently fabricated)
+  const [title, setTitle] = useState(draft?.title ?? '');
+  const [titleNative, setTitleNative] = useState(draft?.title_native ?? '');
+  const [category, setCategory] = useState(draft?.category ?? '');
+  const [materials, setMaterials] = useState<string[]>(draft?.materials ?? []);
+  const [description, setDescription] = useState(draft?.description ?? '');
+  const [craftStory, setCraftStory] = useState(draft?.craft_story ?? '');
+  const [technique, setTechnique] = useState(draft?.technique ?? '');
+  const [dimensions, setDimensions] = useState(draft?.dimensions ?? '');
+  const [careInstructions, setCareInstructions] = useState(draft?.care_instructions ?? '');
+  const [price, setPrice] = useState('');
 
   // Edit Modal State
-  const [editModalField, setEditModalField] = useState<string | null>(null);
+  const [editModalField, setEditModalField] = useState<EditableField | null>(null);
   const [tempEditValue, setTempEditValue] = useState('');
 
   const toggleAudio = async () => {
@@ -69,22 +97,55 @@ export default function ReviewCraftScreen() {
     }
   };
 
-  const handleOpenEdit = (field: string, currentVal: string) => {
+  const handleOpenEdit = (field: EditableField, currentVal: string) => {
     setEditModalField(field);
     setTempEditValue(currentVal);
   };
 
   const handleSaveEdit = () => {
-    if (editModalField === 'title') setTitle(tempEditValue);
-    else if (editModalField === 'category') setCategory(tempEditValue);
-    else if (editModalField === 'description') setDescription(tempEditValue);
-    else if (editModalField === 'craftStory') setCraftStory(tempEditValue);
+    if (editModalField === 'title') setTitle(tempEditValue.trim());
+    else if (editModalField === 'titleNative') setTitleNative(tempEditValue.trim());
+    else if (editModalField === 'category') setCategory(tempEditValue.trim());
+    else if (editModalField === 'materials') {
+      setMaterials(
+        tempEditValue
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      );
+    } else if (editModalField === 'description') setDescription(tempEditValue.trim());
+    else if (editModalField === 'craftStory') setCraftStory(tempEditValue.trim());
+    else if (editModalField === 'technique') setTechnique(tempEditValue.trim());
+    else if (editModalField === 'dimensions') setDimensions(tempEditValue.trim());
+    else if (editModalField === 'careInstructions') setCareInstructions(tempEditValue.trim());
     setEditModalField(null);
   };
 
   const handleProceedToPricing = () => {
-    if (mediaError || !recording) return;
-    router.push('/products/price-recommendation' as any);
+    if (mediaError || !recording || !draft) return;
+    const reviewedDraft: ProductDraft = {
+      title,
+      title_native: titleNative,
+      category,
+      materials,
+      description,
+      craft_story: craftStory,
+      technique,
+      dimensions,
+      care_instructions: careInstructions,
+      transcript: draft.transcript,
+      detected_language: draft.detected_language,
+    };
+    router.push({
+      pathname: '/products/price-recommendation',
+      params: {
+        photos: JSON.stringify(photos),
+        recording: JSON.stringify(recording),
+        languageCode,
+        draft: JSON.stringify(reviewedDraft),
+        price,
+      },
+    } as any);
   };
 
   return (
@@ -106,12 +167,22 @@ export default function ReviewCraftScreen() {
         {/* Status & Celebration Banner */}
         <View style={styles.celebrationBanner}>
           <View style={styles.sahayakTagRow}>
-            <MaterialCommunityIcons name="information-outline" size={18} color={COLORS.primary} />
-            <Text style={styles.sahayakTagText}>REVIEW PROTOTYPE</Text>
+            <MaterialCommunityIcons
+              name={draftError ? 'alert-circle-outline' : 'auto-fix'}
+              size={18}
+              color={draftError ? COLORS.error : COLORS.primary}
+            />
+            <Text style={[styles.sahayakTagText, draftError && { color: COLORS.error }]}>
+              {draftError ? 'DRAFT MISSING' : 'AI DRAFT — REVIEW & EDIT'}
+            </Text>
           </View>
-          <Text style={styles.celebrationTitle}>Your media is ready</Text>
+          <Text style={styles.celebrationTitle}>
+            {draftError ? 'Generate a draft first' : 'Review your listing'}
+          </Text>
           <Text style={styles.celebrationSubtitle}>
-            Listing text below is sample content; AI generation and saving are not connected yet.
+            {draftError
+              ? draftError
+              : 'Every field below came from Sarvam + Gemini. Edit anything you like — saving & publishing to Supabase is next (Step 6).'}
           </Text>
         </View>
 
@@ -156,7 +227,7 @@ export default function ReviewCraftScreen() {
             <Image
               source={{ uri: photos[0].uri }}
               style={styles.canvasImage}
-              resizeMode="cover"
+              contentFit="cover"
             />
           ) : (
             <View style={styles.photoPlaceholder}>
@@ -193,7 +264,9 @@ export default function ReviewCraftScreen() {
           <View style={styles.trustTextWrap}>
             <Text style={styles.trustTitle}>You have full control</Text>
             <Text style={styles.trustDesc}>
-              This prototype shows sample listing details. Real AI suggestions and saving are not connected yet.
+              {draft?.transcript
+                ? `Transcript: “${draft.transcript}”`
+                : 'AI suggestions are always editable and never published automatically.'}
             </Text>
           </View>
         </View>
@@ -215,8 +288,12 @@ export default function ReviewCraftScreen() {
               <MaterialCommunityIcons name="pencil" size={14} color={COLORS.primary} />
             </Pressable>
           </View>
-          <Text style={styles.bentoTitleText}>{title}</Text>
-          <Text style={styles.bentoMarathiSub}>{titleMarathi}</Text>
+          <Text style={styles.bentoTitleText}>{title || 'Tap Edit to add a title'}</Text>
+          <Pressable onPress={() => handleOpenEdit('titleNative', titleNative)}>
+            <Text style={styles.bentoMarathiSub}>
+              {titleNative || 'Tap here to add title in your language'}
+            </Text>
+          </Pressable>
         </View>
 
         {/* 2. Category Card */}
@@ -236,7 +313,7 @@ export default function ReviewCraftScreen() {
           </View>
           <View style={styles.categoryContentRow}>
             <MaterialCommunityIcons name="home-roof" size={22} color={COLORS.secondary} />
-            <Text style={styles.categoryText}>{category}</Text>
+            <Text style={styles.categoryText}>{category || 'Not specified — tap Edit'}</Text>
           </View>
         </View>
 
@@ -249,24 +326,28 @@ export default function ReviewCraftScreen() {
             </View>
             <Pressable
               style={styles.fieldEditBtn}
-              onPress={() => Alert.alert('Materials', 'Bamboo and natural fiber detected from your craft photo.')}
+              onPress={() => handleOpenEdit('materials', materials.join(', '))}
             >
               <Text style={styles.fieldEditText}>Edit</Text>
               <MaterialCommunityIcons name="pencil" size={14} color={COLORS.primary} />
             </Pressable>
           </View>
           <View style={styles.materialsChipsRow}>
-            {materials.map((mat, i) => (
-              <View key={`mat-${i}`} style={styles.materialChip}>
-                <View
-                  style={[
-                    styles.materialDot,
-                    { backgroundColor: i === 0 ? COLORS.secondary : COLORS.tertiary },
-                  ]}
-                />
-                <Text style={styles.materialChipText}>{mat}</Text>
-              </View>
-            ))}
+            {materials.length ? (
+              materials.map((mat, i) => (
+                <View key={`mat-${i}`} style={styles.materialChip}>
+                  <View
+                    style={[
+                      styles.materialDot,
+                      { backgroundColor: i % 2 === 0 ? COLORS.secondary : COLORS.tertiary },
+                    ]}
+                  />
+                  <Text style={styles.materialChipText}>{mat}</Text>
+                </View>
+              ))
+            ) : (
+              <Text style={styles.bentoMarathiSub}>No materials mentioned — tap Edit to add.</Text>
+            )}
           </View>
         </View>
 
@@ -285,7 +366,9 @@ export default function ReviewCraftScreen() {
               <MaterialCommunityIcons name="pencil" size={14} color={COLORS.primary} />
             </Pressable>
           </View>
-          <Text style={styles.descriptionText}>{description}</Text>
+          <Text style={styles.descriptionText}>
+            {description || 'No description generated — tap Edit to add.'}
+          </Text>
         </View>
 
         {/* 5. Craft Story Card */}
@@ -303,24 +386,74 @@ export default function ReviewCraftScreen() {
               <MaterialCommunityIcons name="pencil" size={14} color={COLORS.primary} />
             </Pressable>
           </View>
-          <Text style={styles.craftStoryQuote}>“{craftStory}”</Text>
+          <Text style={styles.craftStoryQuote}>
+            {craftStory ? `“${craftStory}”` : 'No craft story mentioned — tap Edit to add.'}
+          </Text>
           <View style={styles.storyFooter}>
             <MaterialCommunityIcons name="sprout-outline" size={16} color={COLORS.secondary} />
             <Text style={styles.storyFooterText}>
-              Artisan-Reported: Biodegradable Materials • Kolhapur Artisan Cluster
+              {draft?.detected_language
+                ? `Detected language: ${draft.detected_language}`
+                : 'Grounded strictly in your voice recording'}
             </Text>
           </View>
         </View>
 
-        {/* 6. Suggested Pricing Card */}
-        <View style={styles.pricingCard}>
-          <View>
-            <Text style={styles.priceLabel}>Recommended Fair Price</Text>
-            <Text style={styles.priceValue}>₹ {price}</Text>
+        {/* 6. Extra Craft Details */}
+        <View style={styles.bentoCard}>
+          <View style={styles.bentoCardHeader}>
+            <Text style={styles.aiFieldTagText}>Technique</Text>
+            <Pressable
+              style={styles.fieldEditBtn}
+              onPress={() => handleOpenEdit('technique', technique)}
+            >
+              <Text style={styles.fieldEditText}>Edit</Text>
+              <MaterialCommunityIcons name="pencil" size={14} color={COLORS.primary} />
+            </Pressable>
           </View>
-          <View style={styles.benchmarkedBadge}>
-            <MaterialCommunityIcons name="check-circle" size={14} color={COLORS.secondary} />
-            <Text style={styles.benchmarkedText}>Fair-Craft Benchmarked</Text>
+          <Text style={styles.descriptionText}>{technique || 'Not specified'}</Text>
+        </View>
+
+        <View style={styles.bentoCard}>
+          <View style={styles.bentoCardHeader}>
+            <Text style={styles.aiFieldTagText}>Dimensions</Text>
+            <Pressable
+              style={styles.fieldEditBtn}
+              onPress={() => handleOpenEdit('dimensions', dimensions)}
+            >
+              <Text style={styles.fieldEditText}>Edit</Text>
+              <MaterialCommunityIcons name="pencil" size={14} color={COLORS.primary} />
+            </Pressable>
+          </View>
+          <Text style={styles.descriptionText}>{dimensions || 'Not specified'}</Text>
+        </View>
+
+        <View style={styles.bentoCard}>
+          <View style={styles.bentoCardHeader}>
+            <Text style={styles.aiFieldTagText}>Care Instructions</Text>
+            <Pressable
+              style={styles.fieldEditBtn}
+              onPress={() => handleOpenEdit('careInstructions', careInstructions)}
+            >
+              <Text style={styles.fieldEditText}>Edit</Text>
+              <MaterialCommunityIcons name="pencil" size={14} color={COLORS.primary} />
+            </Pressable>
+          </View>
+          <Text style={styles.descriptionText}>{careInstructions || 'Not specified'}</Text>
+        </View>
+
+        {/* 7. Artisan Price Input Card */}
+        <View style={styles.pricingCard}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.priceLabel}>Your Selling Price (₹)</Text>
+            <TextInput
+              style={styles.priceInput}
+              value={price}
+              onChangeText={(val) => setPrice(val.replace(/\D/g, ''))}
+              placeholder="Enter price in ₹"
+              placeholderTextColor={COLORS.textMuted}
+              keyboardType="number-pad"
+            />
           </View>
         </View>
       </ScrollView>
@@ -336,11 +469,11 @@ export default function ReviewCraftScreen() {
 
         <Pressable
           accessibilityRole="button"
-          disabled={!!mediaError || !recording}
+          disabled={!!mediaError || !recording || !draft}
           style={({ pressed }) => [
             styles.primaryCtaBtn,
             pressed && styles.pressedScale,
-            (!!mediaError || !recording) && styles.disabledButton,
+            (!!mediaError || !recording || !draft) && styles.disabledButton,
           ]}
           onPress={handleProceedToPricing}
         >
@@ -361,7 +494,9 @@ export default function ReviewCraftScreen() {
       <Modal visible={!!editModalField} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Edit {editModalField}</Text>
+            <Text style={styles.modalTitle}>
+              Edit {editModalField ? FIELD_LABELS[editModalField] : ''}
+            </Text>
             <TextInput
               style={styles.modalInput}
               value={tempEditValue}
@@ -813,6 +948,19 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: COLORS.text,
     textAlignVertical: 'top',
+  },
+  priceInput: {
+    minHeight: 48,
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: '#DEC0B7',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.primary,
+    backgroundColor: '#FCF8F6',
   },
   modalActions: {
     flexDirection: 'row',

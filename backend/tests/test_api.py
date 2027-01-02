@@ -7,10 +7,12 @@ from PIL import Image
 import pytest
 
 from app.auth import require_supabase_user
-from app.main import app
+from app.main import MAX_AUDIO_BYTES, app
+from app.providers import ProviderConfigurationError, ProviderError
 from app.settings import settings
 
 client = TestClient(app)
+VALID_M4A = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00"
 
 
 @pytest.fixture
@@ -54,7 +56,7 @@ def test_digitalize_returns_validated_draft(monkeypatch, authenticated_client) -
         "/api/v1/products/digitalize",
         files={
             "image": ("craft.jpg", make_jpeg(), "image/jpeg"),
-            "audio": ("voice.m4a", b"audio-bytes", "audio/mp4"),
+            "audio": ("voice.m4a", VALID_M4A, "audio/mp4"),
         },
         data={"language_code": "mr-IN"},
     )
@@ -68,7 +70,7 @@ def test_digitalize_rejects_invalid_image(authenticated_client) -> None:
         "/api/v1/products/digitalize",
         files={
             "image": ("craft.jpg", b"not an image", "image/jpeg"),
-            "audio": ("voice.m4a", b"audio-bytes", "audio/mp4"),
+            "audio": ("voice.m4a", VALID_M4A, "audio/mp4"),
         },
     )
 
@@ -76,12 +78,38 @@ def test_digitalize_rejects_invalid_image(authenticated_client) -> None:
     assert response.json()["detail"] == "Image file is invalid."
 
 
+def test_digitalize_rejects_invalid_audio(authenticated_client) -> None:
+    response = authenticated_client.post(
+        "/api/v1/products/digitalize",
+        files={
+            "image": ("craft.jpg", make_jpeg(), "image/jpeg"),
+            "audio": ("voice.m4a", b"not audio data", "audio/mp4"),
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Audio file is invalid or does not match its format."
+
+
+def test_digitalize_rejects_oversized_audio(authenticated_client) -> None:
+    oversized = VALID_M4A + (b"\x00" * (MAX_AUDIO_BYTES + 1))
+    response = authenticated_client.post(
+        "/api/v1/products/digitalize",
+        files={
+            "image": ("craft.jpg", make_jpeg(), "image/jpeg"),
+            "audio": ("voice.m4a", oversized, "audio/mp4"),
+        },
+    )
+
+    assert response.status_code == 413
+
+
 def test_digitalize_rejects_unsupported_language(authenticated_client) -> None:
     response = authenticated_client.post(
         "/api/v1/products/digitalize",
         files={
             "image": ("craft.jpg", make_jpeg(), "image/jpeg"),
-            "audio": ("voice.m4a", b"audio-bytes", "audio/mp4"),
+            "audio": ("voice.m4a", VALID_M4A, "audio/mp4"),
         },
         data={"language_code": "xx-XX"},
     )
@@ -94,11 +122,57 @@ def test_digitalize_requires_supabase_token() -> None:
         "/api/v1/products/digitalize",
         files={
             "image": ("craft.jpg", make_jpeg(), "image/jpeg"),
-            "audio": ("voice.m4a", b"audio-bytes", "audio/mp4"),
+            "audio": ("voice.m4a", VALID_M4A, "audio/mp4"),
         },
     )
 
     assert response.status_code == 401
+
+
+def test_digitalize_surfaces_provider_errors(monkeypatch, authenticated_client) -> None:
+    def fail_provider(*args):
+        raise ProviderError("Speech transcription failed. Please try again.")
+
+    monkeypatch.setattr("app.main.digitalize_product", fail_provider)
+    response = authenticated_client.post(
+        "/api/v1/products/digitalize",
+        files={
+            "image": ("craft.jpg", make_jpeg(), "image/jpeg"),
+            "audio": ("voice.m4a", VALID_M4A, "audio/mp4"),
+        },
+    )
+
+    assert response.status_code == 502
+
+
+def test_digitalize_surfaces_missing_configuration(monkeypatch, authenticated_client) -> None:
+    def fail_config(*args):
+        raise ProviderConfigurationError("GEMINI_API_KEY is not configured.")
+
+    monkeypatch.setattr("app.main.digitalize_product", fail_config)
+    response = authenticated_client.post(
+        "/api/v1/products/digitalize",
+        files={
+            "image": ("craft.jpg", make_jpeg(), "image/jpeg"),
+            "audio": ("voice.m4a", VALID_M4A, "audio/mp4"),
+        },
+    )
+
+    assert response.status_code == 503
+
+
+def test_cors_preflight_allows_expo_web_origin() -> None:
+    response = client.options(
+        "/api/v1/products/digitalize",
+        headers={
+            "Origin": "http://localhost:8081",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "http://localhost:8081"
 
 
 def test_supabase_user_verification_returns_user_id(monkeypatch) -> None:

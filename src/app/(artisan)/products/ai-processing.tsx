@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -15,31 +16,96 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors as COLORS } from '@/constants/colors';
 import { DetailHeader } from '@/components/ui';
 import {
+  digitalizeProduct,
+  getVoiceLanguageLabel,
+  normalizeVoiceLanguageCode,
+  type ProductDraft,
+} from '@/lib/digitalize';
+import {
   parseProductPhotos,
   parseProductRecording,
 } from '@/lib/product-media';
+
+type ProcessingStatus = 'loading' | 'success' | 'error';
 
 export default function AiProcessingScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     photos?: string | string[];
     recording?: string | string[];
+    languageCode?: string | string[];
   }>();
   const { photos, error: photosError } = parseProductPhotos(params.photos);
   const { recording, error: recordingError } = parseProductRecording(params.recording);
+  const languageCode = normalizeVoiceLanguageCode(params.languageCode);
   const mediaError = photosError || recordingError;
+  const coverPhoto = photos[0];
+
+  const [status, setStatus] = useState<ProcessingStatus>(mediaError ? 'error' : 'loading');
+  const [draft, setDraft] = useState<ProductDraft | null>(null);
+  const [errorMessage, setErrorMessage] = useState(mediaError ?? '');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (mediaError || !coverPhoto || !recording) {
+      setStatus('error');
+      setErrorMessage(mediaError || 'Missing product photo or voice recording.');
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    setStatus('loading');
+    setDraft(null);
+    setErrorMessage('');
+
+    void digitalizeProduct({
+      photo: coverPhoto,
+      recording,
+      languageCode,
+      signal: controller.signal,
+    })
+      .then((generatedDraft) => {
+        if (!active) return;
+        setDraft(generatedDraft);
+        setStatus('success');
+      })
+      .catch((error: unknown) => {
+        if (!active || controller.signal.aborted) return;
+        setStatus('error');
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : 'Could not generate your product draft. Please try again.'
+        );
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [attempt, coverPhoto?.uri, languageCode, mediaError, recording?.uri]);
+
   const formatDuration = (seconds: number) =>
     `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60)
       .toString()
       .padStart(2, '0')}`;
 
-  const handleManualProceed = () => {
-    if (mediaError || !recording) return;
+  const handleRetry = () => {
+    if (mediaError) return;
+    setAttempt((count) => count + 1);
+  };
+
+  const handleProceedToReview = () => {
+    if (!draft || !recording || mediaError) return;
     router.push({
       pathname: '/products/review',
       params: {
         photos: JSON.stringify(photos),
         recording: JSON.stringify(recording),
+        languageCode,
+        draft: JSON.stringify(draft),
       },
     } as any);
   };
@@ -48,10 +114,9 @@ export default function AiProcessingScreen() {
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
 
-      {/* Header */}
       <DetailHeader
         title="Add Craft Product"
-        subtitle="पायरी ३: फोटो आणि आवाज तयार आहेत"
+        subtitle="पायरी ३: AI ड्राफ्ट तयार करत आहे"
         leftIconName="arrow-left"
         onLeftPress={() => router.back()}
         rightAction={
@@ -65,22 +130,19 @@ export default function AiProcessingScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Warm Tactile Product Spotlight */}
         <View style={styles.spotlightContainer}>
           <View style={styles.ambientSpotlightGlow} />
 
-          {/* Squircle Photo Container (24px radius) */}
           <View style={styles.squirclePhotoFrame}>
-            {photos[0] ? (
+            {coverPhoto ? (
               <Image
-                source={{ uri: photos[0].uri }}
+                source={{ uri: coverPhoto.uri }}
                 style={styles.spotlightImage}
-                resizeMode="cover"
+                contentFit="cover"
               />
             ) : (
               <MaterialCommunityIcons name="image-off-outline" size={44} color={COLORS.primary} />
             )}
-            {/* Audio Wave Crest Badge */}
             <View style={styles.recordedBadge}>
               <MaterialCommunityIcons name="microphone" size={15} color={COLORS.primary} />
               <Text style={styles.recordedText}>
@@ -89,46 +151,95 @@ export default function AiProcessingScreen() {
             </View>
           </View>
 
-          {/* Cultural Torana Sparkle Emblem */}
           <View style={styles.sparkleTagPill}>
-            <MaterialCommunityIcons name="check-circle-outline" size={15} color={COLORS.tertiary} />
-            <Text style={styles.sparkleTagText}>Media capture complete</Text>
+            <MaterialCommunityIcons
+              name={
+                status === 'success'
+                  ? 'check-circle-outline'
+                  : status === 'error'
+                    ? 'alert-circle-outline'
+                    : 'auto-fix'
+              }
+              size={15}
+              color={status === 'error' ? COLORS.error : COLORS.tertiary}
+            />
+            <Text
+              style={[
+                styles.sparkleTagText,
+                status === 'error' && { color: COLORS.error },
+              ]}
+            >
+              {status === 'success'
+                ? 'AI draft ready'
+                : status === 'error'
+                  ? 'Draft generation failed'
+                  : 'Creating your AI draft…'}
+            </Text>
           </View>
         </View>
 
-        {/* Editorial Calming Header */}
         <View style={styles.calmHeaderWrap}>
-          <Text style={styles.calmTitle}>Your media is ready</Text>
-          <Text style={styles.calmSubtitle}>
-            Your photos and voice recording are ready for the product draft flow.
+          <Text style={styles.calmTitle}>
+            {status === 'success'
+              ? 'Your draft is ready to review'
+              : status === 'error'
+                ? 'Could not create the draft'
+                : 'Understanding your craft'}
           </Text>
-          <Text style={styles.calmSubtitleMarathi}>
-            AI listing generation is not connected yet. Your media stays on this device.
+          <Text style={styles.calmSubtitle}>
+            {status === 'success'
+              ? 'Sarvam transcribed your voice and Gemini created a factual draft from your photo and words.'
+              : status === 'error'
+                ? 'No draft was saved or fabricated. Fix the issue below and try again.'
+                : `Transcribing in ${getVoiceLanguageLabel(languageCode)} and building your product listing…`}
           </Text>
         </View>
 
-        {/* Media status */}
         <View style={styles.timelineCard}>
           <View style={styles.timelineItem}>
-            <View style={styles.checkCircle}>
-              <MaterialCommunityIcons name="check" size={20} color={COLORS.secondary} />
+            <View style={mediaError ? styles.errorCircle : styles.checkCircle}>
+              <MaterialCommunityIcons
+                name={mediaError ? 'close' : 'check'}
+                size={20}
+                color={mediaError ? COLORS.error : COLORS.secondary}
+              />
             </View>
             <View style={styles.timelineItemContent}>
-              <Text style={styles.timelineTitle}>Product photos selected</Text>
-              <Text style={styles.timelineSubtitle}>{photos.length} local photo(s) ready</Text>
+              <Text style={styles.timelineTitle}>Photo and voice story</Text>
+              <Text style={styles.timelineSubtitle}>
+                {mediaError
+                  ? mediaError
+                  : `${photos.length} photo(s) • ${recording ? formatDuration(recording.durationSeconds) : ''}`}
+              </Text>
             </View>
           </View>
 
-          <View style={styles.connectorLineComplete} />
+          <View
+            style={status === 'error' ? styles.connectorLineUpcoming : styles.connectorLineComplete}
+          />
 
           <View style={styles.timelineItem}>
-            <View style={styles.checkCircle}>
-              <MaterialCommunityIcons name="check" size={20} color={COLORS.secondary} />
-            </View>
+            {status === 'loading' ? (
+              <View style={styles.activeSpinnerWrap}>
+                <ActivityIndicator color={COLORS.primary} />
+              </View>
+            ) : status === 'success' ? (
+              <View style={styles.checkCircle}>
+                <MaterialCommunityIcons name="check" size={20} color={COLORS.secondary} />
+              </View>
+            ) : (
+              <View style={styles.errorCircle}>
+                <MaterialCommunityIcons name="alert-outline" size={20} color={COLORS.error} />
+              </View>
+            )}
             <View style={styles.timelineItemContent}>
-              <Text style={styles.timelineTitle}>Voice story recorded</Text>
+              <Text style={styles.timelineTitle}>Sarvam transcription + Gemini draft</Text>
               <Text style={styles.timelineSubtitle}>
-                {recording ? `${formatDuration(recording.durationSeconds)} • ${recording.mimeType}` : ''}
+                {status === 'loading'
+                  ? 'Sending securely to your KalaSetu backend…'
+                  : status === 'success'
+                    ? `Detected language: ${draft?.detected_language || languageCode}`
+                    : 'Request failed — retry below'}
               </Text>
             </View>
           </View>
@@ -136,48 +247,73 @@ export default function AiProcessingScreen() {
           <View style={styles.connectorLineUpcoming} />
 
           <View style={styles.timelineItem}>
-            <View style={styles.upcomingCircle}>
-              <MaterialCommunityIcons name="checkbox-blank-circle-outline" size={18} color="#8A726A" />
+            <View style={status === 'success' ? styles.checkCircle : styles.upcomingCircle}>
+              <MaterialCommunityIcons
+                name={status === 'success' ? 'pencil-outline' : 'checkbox-blank-circle-outline'}
+                size={18}
+                color={status === 'success' ? COLORS.secondary : '#8A726A'}
+              />
             </View>
             <View style={styles.timelineItemContent}>
-              <Text style={styles.timelineTitle}>AI listing generation</Text>
-              <Text style={styles.timelineSubtitle}>Not connected yet</Text>
+              <Text style={styles.timelineTitle}>Artisan review & edits</Text>
+              <Text style={styles.timelineSubtitle}>
+                {status === 'success'
+                  ? 'Ready — nothing is published until you approve'
+                  : 'Waiting for AI draft'}
+              </Text>
             </View>
           </View>
         </View>
 
-        {/* Calm Reassurance Floating Box */}
-        <View style={styles.reassuranceCard}>
-          <View style={styles.reassuranceLeafWrap}>
-            <MaterialCommunityIcons name="leaf" size={20} color={COLORS.tertiary} />
+        {status === 'success' && draft && (
+          <View style={styles.transcriptCard}>
+            <Text style={styles.transcriptLabel}>TRANSCRIPT (SARVAM)</Text>
+            <Text style={styles.transcriptBody}>“{draft.transcript}”</Text>
+            <Text style={styles.draftTitlePreview}>{draft.title}</Text>
+            {!!draft.title_native && (
+              <Text style={styles.draftNativePreview}>{draft.title_native}</Text>
+            )}
           </View>
-          <View style={styles.reassuranceTextWrap}>
-            <Text style={styles.reassuranceTitle}>No upload has happened.</Text>
-            <Text style={styles.reassuranceDesc}>
-              Review is a prototype. Media remains local and will need to be saved with the product later.
-            </Text>
-          </View>
-        </View>
+        )}
 
-        {!!mediaError && (
+        {status === 'error' && !!errorMessage && (
           <Text accessibilityRole="alert" style={styles.mediaErrorText}>
-            {mediaError}
+            {errorMessage}
           </Text>
         )}
 
-        <Pressable
-          accessibilityRole="button"
-          disabled={!!mediaError || !recording}
-          style={({ pressed }) => [
-            styles.manualProceedBtn,
-            pressed && styles.pressedScale,
-            (!!mediaError || !recording) && styles.disabledButton,
-          ]}
-          onPress={handleManualProceed}
-        >
-          <Text style={styles.manualProceedText}>Continue to review prototype</Text>
-          <MaterialCommunityIcons name="arrow-right" size={20} color="#FFFFFF" />
-        </Pressable>
+        {status === 'success' && draft && (
+          <Pressable
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressedScale]}
+            onPress={handleProceedToReview}
+          >
+            <Text style={styles.primaryBtnText}>Review & edit draft</Text>
+            <MaterialCommunityIcons name="arrow-right" size={20} color="#FFFFFF" />
+          </Pressable>
+        )}
+
+        {status === 'error' && (
+          <View style={styles.errorActions}>
+            {!mediaError && (
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressedScale]}
+                onPress={handleRetry}
+              >
+                <MaterialCommunityIcons name="refresh" size={20} color="#FFFFFF" />
+                <Text style={styles.primaryBtnText}>Retry AI draft</Text>
+              </Pressable>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedState]}
+              onPress={() => router.back()}
+            >
+              <Text style={styles.secondaryBtnText}>Go back</Text>
+            </Pressable>
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -222,6 +358,8 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     overflow: 'hidden',
     backgroundColor: '#FFEADF',
+    alignItems: 'center',
+    justifyContent: 'center',
     shadowColor: '#2B1E16',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.18,
@@ -243,11 +381,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    shadowColor: '#2B1E16',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 2,
   },
   recordedText: {
     fontSize: 12,
@@ -272,9 +405,8 @@ const styles = StyleSheet.create({
   },
   calmHeaderWrap: {
     alignItems: 'center',
-    textAlign: 'center',
     marginBottom: 22,
-    maxWidth: 320,
+    maxWidth: 340,
   },
   calmTitle: {
     fontSize: 24,
@@ -289,13 +421,6 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     textAlign: 'center',
     lineHeight: 20,
-  },
-  calmSubtitleMarathi: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-    marginTop: 3,
-    fontStyle: 'italic',
   },
   timelineCard: {
     width: '100%',
@@ -322,24 +447,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  activeSpinnerWrap: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  spinnerCircle: {
+  errorCircle: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: COLORS.primary,
+    backgroundColor: COLORS.errorSoft,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
+  },
+  activeSpinnerWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   upcomingCircle: {
     width: 36,
@@ -357,25 +479,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.text,
   },
-  textPrimaryActive: {
-    color: COLORS.primary,
-  },
   timelineSubtitle: {
     fontSize: 12,
-    color: COLORS.secondary,
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
   connectorLineComplete: {
     width: 2,
     height: 18,
     backgroundColor: '#BEE8DC',
-    marginLeft: 17,
-    marginVertical: 4,
-  },
-  connectorLineActive: {
-    width: 2,
-    height: 18,
-    backgroundColor: COLORS.primarySoft,
     marginLeft: 17,
     marginVertical: 4,
   },
@@ -386,61 +498,53 @@ const styles = StyleSheet.create({
     marginLeft: 17,
     marginVertical: 4,
   },
-  opacityFaded: {
-    opacity: 0.5,
-  },
-  reassuranceCard: {
+  transcriptCard: {
     width: '100%',
     backgroundColor: '#FFF1EA',
     borderRadius: 20,
     padding: 16,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
+    gap: 6,
     marginBottom: 16,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
   },
-  reassuranceLeafWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#FFDDB4',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
+  transcriptLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.primary,
+    letterSpacing: 0.7,
   },
-  reassuranceTextWrap: {
-    flex: 1,
-  },
-  reassuranceTitle: {
+  transcriptBody: {
     fontSize: 14,
+    fontStyle: 'italic',
+    color: COLORS.text,
+    lineHeight: 20,
+  },
+  draftTitlePreview: {
+    fontSize: 16,
     fontWeight: '700',
     color: COLORS.text,
+    marginTop: 6,
   },
-  reassuranceDesc: {
+  draftNativePreview: {
     fontSize: 13,
     color: COLORS.textSecondary,
-    marginTop: 3,
-    lineHeight: 18,
   },
-  voiceAssistBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderRadius: 24,
-    backgroundColor: '#FFEADF',
+  mediaErrorText: {
+    width: '100%',
+    color: COLORS.error,
+    backgroundColor: COLORS.errorSoft,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 13,
+    lineHeight: 19,
     marginBottom: 16,
   },
-  voiceAssistBtnActive: {
-    backgroundColor: '#BEE8DC',
+  errorActions: {
+    width: '100%',
+    gap: 10,
   },
-  voiceAssistText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: COLORS.text,
-  },
-  manualProceedBtn: {
+  primaryBtn: {
     width: '100%',
     height: 54,
     borderRadius: 27,
@@ -451,25 +555,27 @@ const styles = StyleSheet.create({
     gap: 8,
     shadowColor: COLORS.primary,
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.3,
     shadowRadius: 12,
     elevation: 4,
   },
-  manualProceedText: {
+  primaryBtnText: {
     fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
   },
-  mediaErrorText: {
+  secondaryBtn: {
     width: '100%',
-    color: COLORS.error,
-    backgroundColor: '#FFF1EA',
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 13,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#FFEADF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  disabledButton: {
-    opacity: 0.5,
+  secondaryBtnText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.text,
   },
   pressedScale: {
     transform: [{ scale: 0.98 }],

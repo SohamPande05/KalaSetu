@@ -2,19 +2,28 @@ import logging
 from io import BytesIO
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
 from .auth import require_supabase_user
 from .providers import ProviderConfigurationError, ProviderError, digitalize_product
 from .schemas import ProductDraft
+from .settings import settings
 
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="KalaSetu API", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
-MAX_AUDIO_BYTES = 25 * 1024 * 1024
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 20_000_000
 SUPPORTED_AUDIO_TYPES = {
     "audio/mpeg",
@@ -88,6 +97,33 @@ def validate_image(data: bytes, content_type: str | None) -> str:
     return actual_mime_type
 
 
+def validate_audio_signature(data: bytes, content_type: str) -> None:
+    header = data[:16]
+    is_valid = False
+    if content_type == "audio/webm":
+        is_valid = header.startswith(b"\x1a\x45\xdf\xa3")
+    elif content_type in ("audio/mp4", "audio/3gpp"):
+        is_valid = len(header) >= 8 and header[4:8] == b"ftyp"
+    elif content_type == "audio/mpeg":
+        is_valid = header.startswith(b"ID3") or (
+            len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0
+        )
+    elif content_type in ("audio/wav", "audio/x-wav"):
+        is_valid = len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE"
+    elif content_type == "audio/ogg":
+        is_valid = header.startswith(b"OggS")
+    elif content_type == "audio/flac":
+        is_valid = header.startswith(b"fLaC")
+    elif content_type == "audio/aac":
+        is_valid = (
+            (len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xF0) == 0xF0)
+            or (len(header) >= 8 and header[4:8] == b"ftyp")
+        )
+
+    if not is_valid:
+        raise HTTPException(status_code=422, detail="Audio file is invalid or does not match its format.")
+
+
 @app.get("/health")
 def health_check() -> dict[str, str]:
     return {"status": "ok"}
@@ -105,9 +141,11 @@ async def digitalize(
 
     image_data = await read_upload(image, MAX_IMAGE_BYTES, "Image")
     image_mime_type = validate_image(image_data, image.content_type)
-    if audio.content_type not in SUPPORTED_AUDIO_TYPES:
+    raw_audio_type = (audio.content_type or "").split(";", 1)[0].strip().lower()
+    if raw_audio_type not in SUPPORTED_AUDIO_TYPES:
         raise HTTPException(status_code=415, detail="Use a supported audio format.")
     audio_data = await read_upload(audio, MAX_AUDIO_BYTES, "Audio")
+    validate_audio_signature(audio_data, raw_audio_type)
 
     try:
         result = await run_in_threadpool(
@@ -115,7 +153,7 @@ async def digitalize(
             image_data,
             image_mime_type,
             audio_data,
-            audio.content_type,
+            raw_audio_type,
             language_code,
         )
     except ProviderConfigurationError as exc:
