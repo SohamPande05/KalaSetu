@@ -59,6 +59,12 @@ export function getVoiceLanguageLabel(code: string): string {
 }
 
 export function getApiBaseUrl(): string {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return `http://${host}:8000`;
+    }
+  }
   const raw = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (!raw) {
     throw new Error(
