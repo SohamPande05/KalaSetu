@@ -19,7 +19,7 @@ import { Colors as COLORS } from '@/constants/colors';
 export default function CustomerLoginScreen() {
   const router = useRouter();
   const handleSignedIn = useCallback(() => {
-    router.replace('/customer-account');
+    router.replace('/catalog' as any);
   }, [router]);
 
   const handleBack = () => {

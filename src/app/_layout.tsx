@@ -20,6 +20,8 @@ export default function RootLayout() {
         <Stack.Screen name="(artisan)" />
         <Stack.Screen name="customer-account" />
         <Stack.Screen name="creating-passport" />
+        <Stack.Screen name="catalog/index" />
+        <Stack.Screen name="catalog/[id]" />
       </Stack>
     </ThemeProvider>
   );

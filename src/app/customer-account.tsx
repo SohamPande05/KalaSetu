@@ -68,9 +68,20 @@ export default function CustomerAccountScreen() {
         {account?.email && <Text style={styles.email}>{account.email}</Text>}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         {account || error ? (
-          <Pressable accessibilityRole="button" disabled={signingOut} onPress={signOut} style={styles.button}>
-            <Text style={styles.buttonText}>{signingOut ? 'Signing out…' : 'Sign out'}</Text>
-          </Pressable>
+          <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
+            {account && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.replace('/catalog' as any)}
+                style={[styles.button, { backgroundColor: Colors.secondary }]}
+              >
+                <Text style={styles.buttonText}>Browse Crafts</Text>
+              </Pressable>
+            )}
+            <Pressable accessibilityRole="button" disabled={signingOut} onPress={signOut} style={styles.button}>
+              <Text style={styles.buttonText}>{signingOut ? 'Signing out…' : 'Sign out'}</Text>
+            </Pressable>
+          </View>
         ) : <ActivityIndicator color={Colors.primary} accessibilityLabel="Loading account" />}
       </View>
     </SafeAreaView>
